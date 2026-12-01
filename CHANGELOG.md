@@ -1,0 +1,30 @@
+# Changelog
+
+All notable changes to Pingu are recorded here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Pingu uses [semantic versioning](https://semver.org/). The server reports its own version (`server/package.json`, `/api/health`), which moves separately from the release number.
+
+## [Unreleased]
+
+## 0.1.0 - 2026-12-01
+
+First public release. Server 2.0.0, wire protocol v1.
+
+### Added
+
+- **Server** (`server/`): Node 22 with no npm dependencies and SQLite through `node:sqlite`. Threads backed by `claude -p` sessions with live input while a run streams, queued runs, a stall watchdog, context-size handling and automatic titles. HTTP and SSE API ([docs/API.md](docs/API.md)), served on localhost behind Tailscale Serve, with Tailscale identity as the authentication.
+- **Two directories:** the engine holds code only; each owner's roles, memory, config, state and secrets live in a data dir (`~/.pingu` by default) that is its own private git repo.
+- **`pingu` CLI:** `init` (with `--yes`, `--dry-run`, `--no-install` and `--force-merge`), `doctor` (with `--no-service` and `--json`), `paths`, `search` (a full-text index over the data dir) and `version`. `init`, `doctor`, `paths` and `search` take `--data-dir`.
+- **Bot tools:** `pingu-send`, `pingu-react`, `pingu-promote`, `pingu-note`, `next-q`, `queue-add`, `due-add`, `remind-on`, `wait-job` and `heavy`.
+- **Replies the server understands:** `NO_REPLY`, `NEEDS_OWNER` (the legacy owner alias works too, see `docs/API.md`), `FAILED:`, reactions, and question blocks shown as one-tap cards.
+- **Routines** from `schedules.json`, installed as systemd user timers (`pingu-*`) or launchd agents, following the owner's time zone.
+- **Heartbeat:** an hourly model-free check of CI, failed routines, deploys, host memory, customer checks and `checks.d/` scripts, waking the lead bot only on change; quiet hours and away mode.
+- **Noticer:** a model-free change feed and read-only runs that report contradictions backed by quotes from two sources.
+- **Reminders:** `due-add` at a time, `remind-on` on a pushed event, a polled check or a Wi-Fi change on a Mac laptop.
+- **Claude accounts:** rotation across the owner's own seats by use and limits, threads that keep their seat, expired-login detection, re-sign-in from the app, and long-lived token seats.
+- **Push** straight to APNs, with alarms, question buttons on iPhone notifications and quiet replies.
+- **Voice notes** transcribed on the host.
+- **Apps** (`apps/pingu/`): SwiftUI for macOS, iOS and watchOS 26, configured through a gitignored `Local.xcconfig`.
+- **Operations:** safe server deploys with drain and rollback, `bin/heavy` for capped builds and tests, a host watch and disk cleanup.
+- **Leak guard** (`tools/leak-guard.sh`) in the pre-commit hook and CI, with an optional private denylist.
+- Example data dir (`examples/instance/`) and documentation (`docs/`).
+
+[Unreleased]: https://github.com/steviebuilds/pingu/compare/v0.1.0...HEAD

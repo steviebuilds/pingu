@@ -1,0 +1,12 @@
+// Who builds this copy of Pingu. Tools/make-local-xcconfig.sh writes Config/Local.xcconfig from the
+// environment or the data dir's pingu.env; or copy this file to Config/Local.xcconfig and fill it in by hand.
+// "//" starts a comment in .xcconfig files, so write a URL's "//" as "/$()/": https:/$()/myhost.example.net:7470
+
+// Apple developer team ID (10 characters). Empty builds unsigned or for the simulator only.
+PINGU_APPLE_TEAM_ID =
+// Reverse-DNS prefix for the bundle IDs: the Mac app is <prefix>.pingu, the iPhone app <prefix>.pingu.ios.
+PINGU_BUNDLE_PREFIX = com.example
+// Server the app connects to before anything is saved in Settings. Empty: the app asks for it on first launch.
+PINGU_DEFAULT_SERVER_URL =
+// Shown in the Mac app's About window.
+PINGU_COPYRIGHT =

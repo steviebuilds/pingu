@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+for ref in MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  git rev-parse -q --verify "$ref" >/dev/null 2>&1 && exit 0
+done
+top="$(git rev-parse --show-toplevel)"
+status=0
+
+guard="$top/tools/leak-guard.sh"
+if [ -x "$guard" ]; then
+  "$guard" --staged
+  guard_status=$?
+  if [ "$guard_status" -ne 0 ]; then
+    echo "pre-commit: the leak guard stopped this commit (tools/leak-guard.sh --staged shows it again)" >&2
+    status=1
+  fi
+fi
+
+if [ -n "$(git diff --cached --name-only --diff-filter=AMR -- server scripts bin apps/pingu 2>/dev/null)" ]; then
+  checker="$top/scripts/check-comments.mjs"
+  if [ ! -f "$checker" ]; then
+    :
+  elif ! command -v node >/dev/null 2>&1; then
+    echo "pre-commit: node is not on PATH, so the comment check was skipped" >&2
+  elif ! node --check "$checker" 2>/dev/null; then
+    echo "pre-commit: WARNING scripts/check-comments.mjs has a syntax error, so the comment check was SKIPPED. Fix it." >&2
+  else
+    node "$checker" --staged
+    comment_status=$?
+    if [ "$comment_status" -eq 1 ]; then
+      status=1
+    elif [ "$comment_status" -ne 0 ]; then
+      echo "pre-commit: comment check errored (exit $comment_status), so it was skipped" >&2
+    fi
+  fi
+fi
+exit "$status"

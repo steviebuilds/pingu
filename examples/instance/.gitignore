@@ -1,0 +1,17 @@
+state/
+secrets/
+pingu.env
+crew.env
+*.p8
+node_modules/
+.claude/worktrees/
+__pycache__/
+reports/**/*.png
+reports/**/*.jpg
+reports/**/*.jpeg
+reports/**/*.webp
+reports/**/*.gif
+reports/**/*.mp4
+reports/**/*.mov
+reports/**/*.ips
+reports/**/raw/

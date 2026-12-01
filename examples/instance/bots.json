@@ -1,0 +1,13 @@
+{
+  "_note": "Your bots, shown in the Pingu app in this order. model, effort and fast are defaults for new threads; the owner can change them per thread in the app. \"fast\": true turns fast mode on by default for that bot; bin/pingu-send --fast and --no-fast override it for one thread. Each bot needs a role file, roles/<id>.md, in the data folder. The lead bot (PINGU_LEAD_BOT, chief-of-staff by default) adds bots here; the server and apps pick changes up without a restart.",
+  "chief-of-staff": {
+    "name": "Chief of Staff",
+    "model": "claude-opus-5-5",
+    "effort": "high"
+  },
+  "example-lead": {
+    "name": "Example Lead",
+    "model": "claude-opus-5-5",
+    "effort": "high"
+  }
+}

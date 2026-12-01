@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# The Pingu command line: init, doctor, paths, search, version. Run `pingu help` for the details.
+set -uo pipefail
+self="$(readlink -f "$0")"
+if ! command -v node >/dev/null 2>&1; then
+  echo "pingu: node is not on PATH. Install Node 22.13 or later (https://nodejs.org) and run this again." >&2
+  exit 1
+fi
+data_source=""
+if [ -n "${PINGU_DATA_DIR:-}" ]; then data_source="PINGU_DATA_DIR"
+elif [ -n "${PINGU_CREW_DIR:-}" ]; then data_source="PINGU_CREW_DIR (old name)"; fi
+. "$(dirname "$self")/../scripts/lib/paths.sh"
+if [ -z "$data_source" ]; then
+  if [ "$PINGU_DATA" = "$(realpath -m "$HOME/.pingu" 2>/dev/null || echo "$HOME/.pingu")" ]; then data_source="default (~/.pingu)"
+  else data_source="the folder this command was started from"; fi
+fi
+export PINGU_DATA_SOURCE="$data_source"
+exec node --disable-warning=ExperimentalWarning "$(dirname "$self")/../scripts/pingu/cli.mjs" "$@"

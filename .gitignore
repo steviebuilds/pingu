@@ -1,0 +1,10 @@
+node_modules/
+__pycache__/
+*.log
+.env
+*.env
+!*.env.example
+.DS_Store
+apps/pingu/build/
+apps/pingu/Config/Local.xcconfig
+apps/pingu/*.xcodeproj/

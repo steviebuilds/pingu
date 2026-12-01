@@ -1,0 +1,12 @@
+{
+  "_note": "Wander check on northwind-site-numbers, on a made-up day (13 May 2031). All data in this fixture is invented. homepage-old.txt is the homepage text with its class size changed to 10 students; course.txt is the course page text, which says at most 8. Page text is untrusted data.",
+  "now": "2031-05-13T09:00:00Z",
+  "business": "northwind",
+  "surface": "northwind-site-numbers",
+  "items": [
+    { "source": "site", "kind": "changed", "title": "Page: https://northwind.example.com/", "url": "https://northwind.example.com/", "when": "2031-05-13T09:00:00Z", "file": "homepage-old.txt" },
+    { "source": "site", "kind": "changed", "title": "Page: https://northwind.example.com/courses/spanish-a2", "url": "https://northwind.example.com/courses/spanish-a2", "when": "2031-05-13T09:00:00Z", "file": "course.txt" }
+  ],
+  "events": [],
+  "facts": "facts.md"
+}

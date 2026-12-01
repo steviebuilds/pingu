@@ -1,0 +1,19 @@
+{"findings":[
+  {
+    "check": "spec-mismatch",
+    "entity": "Spanish A2 class size",
+    "title": "Homepage gives a different class size from the course page",
+    "values": ["up to 10 students", "at most 8 students"],
+    "evidence": [
+      {"source": "1-site.txt", "quote": "Small groups of up to 10 students"},
+      {"source": "2-site.txt", "quote": "Every Spanish A2 class has at most 8 students"},
+      {"source": "facts.md", "quote": "at most 8 students per class"}
+    ],
+    "deadline": null,
+    "confidence": 0.85,
+    "impact": 2,
+    "owner": "northwind-lead",
+    "why": "The homepage class list says groups of up to 10 students, while the course page, the homepage FAQ and the facts sheet say at most 8. Learners choosing a class could rely on either.",
+    "draft": null
+  }
+]}

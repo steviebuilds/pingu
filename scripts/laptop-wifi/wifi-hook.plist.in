@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>@LABEL@</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/bin/bash</string>
+    <string>@HOOK@</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>PINGU_WIFI_DIR</key>
+    <string>@WIFI_DIR@</string>
+    <key>PINGU_SSH_HOST</key>
+    <string>@SSH_HOST@</string>
+    <key>PINGU_REMOTE_ENGINE</key>
+    <string>@REMOTE_ENGINE@</string>
+    <key>PINGU_REMOTE_DATA</key>
+    <string>@REMOTE_DATA@</string>
+  </dict>
+  <key>LaunchEvents</key>
+  <dict>
+    <key>com.apple.notifyd.matching</key>
+    <dict>
+      <key>network-change</key>
+      <dict>
+        <key>Notification</key>
+        <string>com.apple.system.config.network_change</string>
+      </dict>
+    </dict>
+  </dict>
+  <key>WatchPaths</key>
+  <array>
+    <string>/Library/Preferences/SystemConfiguration</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ThrottleInterval</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>/dev/null</string>
+</dict>
+</plist>

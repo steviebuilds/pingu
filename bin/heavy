@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Run a heavy command on the host (full builds, whole-repo typecheck/lint/test, e2e suites,
+# next build/dev, headless browser checks) without stalling the machine.
+#   heavy [--server] [--mem 6G] [--name label] -- <command...>
+# - One heavy job at a time: later callers queue on a lock and say so.
+# - The job runs in its own systemd scope capped at --mem (default 6G, max 9G), no swap, at
+#   most all but two cores (PINGU_HEAVY_CPUS overrides), at lower priority. If it outgrows the cap,
+#   the kernel kills the job (exit 137/143), not the host. Retry with lower concurrency rather than
+#   a bigger cap.
+# - Needs Linux with cgroups v2 and systemd-run (a systemd --user session).
+# - --server is for long-running servers (next start): same scope and caps, but no lock and no
+#   .who file, so a server doesn't block queued builds.
+set -euo pipefail
+mem=6G; name=heavy; server=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --server) server=1; shift ;;
+    --mem) mem=$2; shift 2 ;;
+    --name) name=$2; shift 2 ;;
+    --) shift; break ;;
+    *) break ;;
+  esac
+done
+[ $# -gt 0 ] || { echo "usage: heavy [--server] [--mem 6G] [--name label] -- <command...>" >&2; exit 2; }
+gb=${mem%[Gg]}
+if ! [[ $gb =~ ^[0-9]+$ ]] || [ "$gb" -gt 9 ]; then echo "heavy: --mem must be whole GB, at most 9G" >&2; exit 2; fi
+if [ "$server" -eq 0 ] && [ -z "${PINGU_HEAVY_LOCKED:-}" ]; then
+  lock=${XDG_RUNTIME_DIR:-/tmp}/pingu-heavy.lock
+  exec 9>"$lock"
+  if ! flock -n 9; then
+    echo "heavy: another heavy job is running ($(cat "$lock.who" 2>/dev/null || echo unknown)); queued" >&2
+    flock 9
+  fi
+  echo "$name pid $$ since $(date -u +%H:%MZ)" > "$lock.who"
+  trap 'rm -f "$lock.who"' EXIT
+  export PINGU_HEAVY_LOCKED=1
+fi
+cpus=${PINGU_HEAVY_CPUS:-$(( $(nproc) > 2 ? $(nproc) - 2 : 1 ))}
+command -v systemd-run > /dev/null || { echo "heavy: needs Linux with cgroups v2 and systemd-run" >&2; exit 1; }
+systemd-run --user --scope -q --unit="heavy-$name-$$" \
+  -p MemoryMax="$mem" -p MemorySwapMax=0 -p CPUQuota=$((cpus * 100))% \
+  -- nice -n 10 "$@"

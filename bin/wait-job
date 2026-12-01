@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Runs a long command on the host detached and blocks until it finishes, so an agent waits in one tool call instead of
+# polling a log. Use it for anything that may outlast one 10-minute tool call: deploy-apps.sh,
+# long test suites, renders.
+#   wait-job <name> [--max MIN] -- <command...>   start the command in the current folder and wait for it
+#   wait-job <name> --attach [run-id]             wait again for a run (default: the newest)
+# Each call waits at most WAIT_CAP seconds (default 540: give the Bash tool timeout 600000), with a progress line
+# every 2 minutes, then prints the exit status and the last 20 log lines. Still running after that: exit 5, call
+# --attach. --max (default 30) kills the command after that many minutes (exit 124).
+set -uo pipefail
+name=${1:?usage: wait-job <name> [--max MIN] -- <command...> | <name> --attach [run-id]}
+shift
+[[ "$name" =~ ^[a-z0-9][a-z0-9-]*$ ]] || { echo "name: lower-case letters, digits and hyphens only"; exit 2; }
+runs=/tmp/wait-job/$name
+cap=${WAIT_CAP:-540} max=30 id=""
+case ${1:-} in
+--attach)
+  id=${2:-$(ls -1 "$runs" 2>/dev/null | tail -1)}
+  [ -n "$id" ] && [ -d "$runs/$id" ] || { echo "no run ${id:-yet} for $name"; exit 2; }
+  dir=$runs/$id
+  echo "attached to run $id"
+  ;;
+*)
+  [ "${1:-}" = --max ] && { max=$2; shift 2; }
+  [ "${1:-}" = -- ] && shift
+  [ $# -gt 0 ] || { echo "no command after --"; exit 2; }
+  [[ "$max" =~ ^[1-9][0-9]*$ ]] || { echo "--max is whole minutes, at least 1"; exit 2; }
+  id=$(date -u +%Y%m%d-%H%M%S)
+  dir=$runs/$id
+  mkdir -p "$dir"
+  printf '%q ' "$@" > "$dir/cmd"
+  date +%s > "$dir/started"
+  setsid nohup bash -c 'echo $$ > "$2/pid"; timeout --kill-after=15 "$1" bash "$2/cmd" > "$2/log" 2>&1 < /dev/null; rc=$?
+    [ $rc = 137 ] && [ $(( $(date +%s) - $(cat "$2/started") )) -ge $(( ${1%m} * 60 )) ] && rc=124
+    echo $rc > "$2/rc.tmp"; mv "$2/rc.tmp" "$2/rc"' _ "${max}m" "$dir" > /dev/null 2>&1 < /dev/null &
+  echo "run $id started (stops itself after $max min): $*"
+  ;;
+esac
+
+started=$(cat "$dir/started")
+end=$(( $(date +%s) + cap )) next=$(( $(date +%s) + 120 ))
+while [ ! -f "$dir/rc" ]; do
+  now=$(date +%s)
+  if [ -f "$dir/pid" ] && ! kill -0 "$(cat "$dir/pid")" 2>/dev/null && [ ! -f "$dir/rc" ]; then
+    echo "run $id died without an exit status; last lines:"; tail -20 "$dir/log" 2>/dev/null; exit 1
+  fi
+  if [ "$now" -ge "$end" ]; then
+    echo "still running after $(( (now - started) / 60 )) min; last line: $(tail -1 "$dir/log" 2>/dev/null | cut -c1-160)"
+    echo "wait again with: wait-job $name --attach $id"
+    exit 5
+  fi
+  if [ "$now" -ge "$next" ]; then
+    echo "$(( (now - started) / 60 )) min: $(tail -1 "$dir/log" 2>/dev/null | cut -c1-160)"
+    next=$((now + 120))
+  fi
+  sleep 5
+done
+rc=$(cat "$dir/rc")
+echo "== run $id finished: exit $rc after $(( $(date +%s) - started ))s$([ "$rc" = 124 ] && echo " (stopped at --max)")"
+echo "== last 20 lines of $dir/log"
+tail -20 "$dir/log"
+exit "$rc"

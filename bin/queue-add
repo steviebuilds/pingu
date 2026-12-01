@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# queue-add <business> <line>: add one line at the end of the "## New" section of
+# queues/<business>.md (before the next "## " heading). Use this instead of `>>`: an append
+# lands under "## Done" and the twice-weekly grouping misses it. The line gets a leading
+# "- " if it lacks one. Same logic and lock as queue_add in scripts/heartbeat.sh.
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/../scripts/lib/paths.sh"
+[ $# -eq 2 ] && [ -n "$2" ] || { echo "usage: queue-add <business> '<YYYY-MM-DD source: what was seen (link)>'" >&2; exit 2; }
+biz="$1"; line="$2"
+case "$line" in *$'\n'*|*$'\r'*) echo "queue-add: one line only (no newlines)" >&2; exit 2 ;; esac
+case "$biz" in */*|.*|README) echo "queue-add: bad business '$biz'" >&2; exit 2 ;; esac
+[ "${line#- }" != "$line" ] || line="- $line"
+dir="${QUEUES_DIR:-$PINGU_DATA/queues}"
+file="$dir/$biz.md"
+[ -e "$file" ] || { echo "queue-add: no $file (businesses: $(cd "$dir" && ls *.md | grep -v README | sed 's/\.md$//' | tr '\n' ' '))" >&2; exit 2; }
+(
+  flock 8
+  out=$(LINE="$line" awk '
+    /^## / {
+      if (in_new && !done) { print ENVIRON["LINE"]; done = 1; printf "%s", blanks; blanks = "" }
+      in_new = ($0 == "## New"); if (in_new) seen = 1
+      print; next
+    }
+    in_new && /^[[:space:]]*$/ { blanks = blanks "\n"; next }
+    in_new { printf "%s", blanks; blanks = ""; print; next }
+    { print }
+    END {
+      if (in_new && !done) { print ENVIRON["LINE"]; printf "%s", blanks }
+      else if (!seen) { print ""; print "## New"; print ENVIRON["LINE"] }
+    }' "$file") && printf '%s\n' "$out" > "$file"
+) 8<"$file"
+echo "queued in queues/$biz.md under ## New"

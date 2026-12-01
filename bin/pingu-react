@@ -1,0 +1,90 @@
+#!/usr/bin/env node
+// Reacts to a message in a Pingu thread with an emoji (POST /api/threads/:id/messages/:messageId/reactions on localhost).
+//
+//   pingu-react <emoji> [--message <id>] [--thread <id>] [--remove] [--bot <id>]
+//
+// Inside a run the thread defaults to $PINGU_THREAD_ID and the bot to $PINGU_BOT; outside one --thread and --bot are
+// required. --message defaults to the newest user message of the thread that this bot did not post (a message the server
+// wrote itself, like the hourly drain or a restart continuation, only if there is nothing else). A bot has at most one
+// reaction per message: reacting again replaces the earlier one. --remove takes the reaction back. A reaction is not a
+// reply: no run starts and nobody is pushed. The quick way to acknowledge without writing is a final reply of `REACT: <emoji>`.
+// Prints `reacted <emoji> to <message id>` (or `removed <emoji> from <message id>`).
+// Exit codes: 0 ok, 1 failed, 2 bad usage, 4 no such thread or message (the server says "thread not found" / "message not found").
+'use strict';
+const http = require('node:http');
+
+const USAGE = 'usage: pingu-react <emoji> [--message <id>] [--thread <id>] [--remove] [--bot <id>]';
+const args = process.argv.slice(2);
+const options = {};
+let emoji;
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (arg === '--remove') options.remove = true;
+  else if (arg === '--message' || arg === '--thread' || arg === '--bot') {
+    if (args[i + 1] === undefined || args[i + 1].startsWith('--')) fail(`${arg} needs a value`, 2);
+    options[arg.slice(2)] = args[++i];
+  } else if (arg.startsWith('--')) fail(`unknown option ${arg}\n${USAGE}`, 2);
+  else if (emoji === undefined) emoji = arg;
+  else fail(USAGE, 2);
+}
+if (!emoji) fail(USAGE, 2);
+const threadId = options.thread ?? process.env.PINGU_THREAD_ID;
+const bot = options.bot ?? process.env.PINGU_BOT;
+if (!threadId) fail('--thread is required outside a run (no $PINGU_THREAD_ID)', 2);
+if (!bot) fail('--bot is required outside a run (no $PINGU_BOT)', 2);
+
+const base = process.env.PINGU_URL || 'http://127.0.0.1:7470';
+const thread = `/api/threads/${encodeURIComponent(threadId)}`;
+
+function fail(message, code = 1) {
+  console.error(`pingu-react: ${message}`);
+  process.exit(code);
+}
+
+function request(method, path, payload) {
+  return new Promise((resolve, reject) => {
+    const body = payload === undefined ? undefined : JSON.stringify(payload);
+    const req = http.request(new URL(path, base), { method, timeout: 10_000, headers: body === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+      let out = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (out += chunk));
+      res.on('error', reject);
+      res.on('end', () => {
+        let data;
+        try {
+          data = JSON.parse(out);
+        } catch {
+          return reject(Object.assign(new Error(`HTTP ${res.statusCode}: ${out.slice(0, 500)}`), { status: res.statusCode }));
+        }
+        if (res.statusCode < 200 || res.statusCode >= 300) return reject(Object.assign(new Error(data?.error ?? `HTTP ${res.statusCode}`), { status: res.statusCode }));
+        resolve(data);
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', reject);
+    req.end(body);
+  });
+}
+
+// Server-written prompts (the drain, restart and stall continuations) are not something to react to.
+const synthetic = (m) => m.meta?.source === 'drain' || m.meta?.autoContinue !== undefined || m.meta?.stallContinue !== undefined;
+
+async function defaultMessage() {
+  const { messages } = await request('GET', thread);
+  const users = (Array.isArray(messages) ? messages : []).filter((m) => m.role === 'user' && m.meta?.source !== `bot:${bot}`);
+  const found = users.findLast((m) => !synthetic(m)) ?? users.at(-1);
+  if (!found) fail(`thread ${threadId} has no message to react to`, 4);
+  return found.id;
+}
+
+(async () => {
+  const messageId = options.message ?? (await defaultMessage());
+  await request('POST', `${thread}/messages/${encodeURIComponent(messageId)}/reactions`, { emoji, bot, ...(options.remove && { remove: true }) });
+  console.log(options.remove ? `removed ${emoji} from ${messageId}` : `reacted ${emoji} to ${messageId}`);
+})().catch((error) => {
+  if (error.status === 404 && /thread not found|message not found/i.test(error.message)) fail(error.message, 4);
+  fail(error.message);
+});

@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Sends a prompt to a Pingu bot through the Pingu server (POST /api/runs on localhost).
+//
+//   pingu-send <bot> [--title T] [--source S] [--model M] [--effort E] [--fast|--no-fast] [--thread ID] [--parent ID] [--routine ID] [--wait] [--read-only] [--ephemeral] [--force] [--quiet] [--owner] < prompt
+//
+// Prints the thread id. With --wait, waits for the run and prints the final reply instead
+// (exit 1 if the run failed or was stopped). A NO_REPLY run prints NO_REPLY and exits 0.
+// Inside a bot run, --source defaults to bot:$PINGU_BOT and --parent to $PINGU_THREAD_ID, so the new
+// thread reports back to the calling bot's thread. Outside one, --source defaults to "schedule".
+// --read-only (new threads only): the run gets only Read, Grep and Glob and no MCP servers (for reading untrusted text); the thread
+// stays read-only for later runs. --ephemeral (needs --wait and --read-only, new thread only, not an owner source): the thread is deleted once the reply
+// is printed; it never flags the owner, pushes or reports to a parent.
+// --fast / --no-fast set fast mode for this thread (new or, with --thread, existing); without either
+// a new thread takes its bot's default from bots.json and an existing thread keeps its setting.
+// --thread (unless the source is the owner) is refused, exit 3, once the thread already has 15 turns from this source: start a new thread
+// with a handover summary instead (new ticket = new thread). Pinned threads are exempt. --force lifts the 15 limit, but a bot:<id> source
+// (bot-to-bot delegation, the due dispatcher) is still refused at 30 turns, with or without --force. Other sources (heartbeat, schedule: machine
+// report-backs into the thread that asked) have no limit with --force, so a report is never lost. The turn count goes to stderr. If the thread
+// can't be read within 5 s the check is skipped and the send goes ahead.
+// --thread naming a thread that doesn't exist (deleted) exits 4, so a caller that keeps a thread id (the customer alarm) can start a new thread.
+// --quiet (only with --thread; exit 2 otherwise): the message is stored with meta.quiet, so the server doesn't force-flag or push an alarm
+// thread for this turn, nor unarchive it. The reply's own NEEDS_OWNER, question blocks and FAILED: still flag and push (the customer alarm's
+// hourly repeat inside its 4-hour push interval).
+// --routine ID (new threads; source heartbeat or schedule): the thread belongs to that routine (a key of schedules.json) and sits in the owner's
+// Routines view until it is promoted (NEEDS_OWNER, a question card, a failure, the owner writing in it, or pingu-promote). An unknown id is
+// ignored by the server. Outside a bot run ($PINGU_BOT unset), with no --thread, it defaults to $PINGU_ROUTINE, which the routine scripts
+// export (scripts/heartbeat.sh and the others), so the threads their helpers start are tagged too. A thread started from a routine thread
+// (--parent, as the Sonnet to Opus handover does) inherits its routine on the server.
+// --owner (bot sources only): the message relays the owner's ask: the thread starts ahead of the bot's other queued threads and its report isn't
+// held for the hourly drain. Inside a run that is answering the owner this is already the case; --owner is for relays sent from any other run.
+// Exit codes: 0 ok, 1 failed, 2 bad usage, 3 turn limit, 4 no such thread.
+'use strict';
+const http = require('node:http');
+
+const MAX_TURNS = 15;
+const FORCE_MAX_TURNS = 30;
+
+const USAGE = 'usage: pingu-send <bot> [--title T] [--source S] [--model M] [--effort E] [--fast|--no-fast] [--thread ID] [--parent ID] [--routine ID] [--wait] [--read-only] [--ephemeral] [--force] [--quiet] [--owner] < prompt (--owner: the message relays the owner\'s ask: the thread starts ahead of the bot\'s other queued threads and its report isn\'t held)';
+const args = process.argv.slice(2);
+const options = {};
+let bot;
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '--wait') options.wait = true;
+  else if (arg === '--read-only') options.readOnly = true;
+  else if (arg === '--ephemeral') options.ephemeral = true;
+  else if (arg === '--force') options.force = true;
+  else if (arg === '--quiet') options.quiet = true;
+  else if (arg === '--owner' || arg === '--steve') options.owner = true;
+  else if (arg === '--fast' || arg === '--no-fast') options.fast = arg === '--fast';
+  else if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (['--title', '--source', '--model', '--effort', '--thread', '--parent', '--routine'].includes(arg)) {
+    if (args[i + 1] === undefined) fail(`${arg} needs a value`, 2);
+    options[arg.slice(2)] = args[++i];
+  } else if (arg.startsWith('--')) fail(`unknown option ${arg}\n${USAGE}`, 2);
+  else if (!bot) bot = arg;
+  else fail(USAGE, 2);
+}
+if (!bot) fail(USAGE, 2);
+if (options.ephemeral && !options.wait) fail('--ephemeral needs --wait', 2);
+if (options.ephemeral && !options.readOnly) fail('--ephemeral needs --read-only', 2);
+if (options.quiet && !options.thread) fail('--quiet needs --thread', 2);
+if (process.stdin.isTTY) fail('pipe the prompt on stdin', 2);
+
+function fail(message, code = 1) {
+  console.error(`pingu-send: ${message}`);
+  process.exit(code);
+}
+
+let text = '';
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', (chunk) => (text += chunk));
+process.stdin.on('end', async () => {
+  if (!text.trim()) fail('empty prompt', 2);
+  const callerBot = process.env.PINGU_BOT;
+  const source = options.source ?? (callerBot ? `bot:${callerBot}` : 'schedule');
+  const base = process.env.PINGU_URL || 'http://127.0.0.1:7470';
+  if (options.owner && !source.startsWith('bot:')) fail('--owner needs a bot:<id> source (run it inside a bot run or pass --source bot:<id>)', 2);
+  if (options.thread && source !== 'steve' && source !== 'owner') await checkTurns(base, options.thread, source);
+  const body = JSON.stringify({
+    bot,
+    text: text.trim(),
+    title: options.title,
+    source,
+    model: options.model,
+    effort: options.effort,
+    fast: options.fast,
+    threadId: options.thread,
+    parentThreadId: options.parent ?? (process.env.PINGU_THREAD_ID || undefined),
+    wait: Boolean(options.wait),
+    readOnly: options.readOnly,
+    ephemeral: options.ephemeral,
+    quiet: options.quiet,
+    steveWaiting: options.owner || undefined,
+    routine: options.routine ?? (!callerBot && !options.thread ? process.env.PINGU_ROUTINE || undefined : undefined),
+  });
+  const url = new URL('/api/runs', base);
+  const req = http.request(url, { method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+    let out = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => (out += chunk));
+    res.on('end', () => {
+      let data;
+      try {
+        data = JSON.parse(out);
+      } catch {
+        fail(`HTTP ${res.statusCode}: ${out.slice(0, 500)}`);
+      }
+      if (res.statusCode === 404 && options.thread && /thread/i.test(data.error ?? '')) fail(`no such thread ${options.thread}`, 4);
+      if (res.statusCode >= 300) fail(data.error ?? `HTTP ${res.statusCode}`);
+      if (!options.wait) {
+        console.log(data.threadId);
+        return;
+      }
+      // A child's report that joins earlier held turns' replies (reportText) is what the parent thread gets; print that, not only the last turn.
+      console.log(data.reportText || (data.reply ?? ''));
+      // A failed run: say why on stderr too (first line of the reply), so callers that only look at stderr can tell
+      // an outage ("FAILED: Every Claude account ...") from a bad answer. stdout is unchanged.
+      if (!data.ok) console.error(`pingu-send: ${String(data.reply ?? 'run failed').split('\n')[0].slice(0, 300)}`);
+      process.exitCode = data.ok ? 0 : 1;
+    });
+  });
+  req.on('error', (error) => fail(`can't reach the Pingu server at ${url.origin}: ${error.message}`));
+  req.end(body);
+});
+
+// Counts the thread's earlier user turns from this sender, leaving out the server's own messages in that
+// source's name (child reports, restart continuations). Fails open: if the thread can't be read, say so on stderr and let the send go ahead.
+async function checkTurns(base, threadId, source) {
+  let data;
+  try {
+    data = await getJson(new URL(`/api/threads/${encodeURIComponent(threadId)}`, base));
+  } catch (error) {
+    if (error.status === 404) fail(`no such thread ${threadId}`, 4);
+    console.error(`pingu-send: couldn't check the length of thread ${threadId} (${error.message}); sending anyway`);
+    return;
+  }
+  const turns = (Array.isArray(data.messages) ? data.messages : []).filter((m) => m.role === 'user' && m.meta?.source === source && !m.meta.childThreadId && !m.meta.autoContinue).length;
+  const pinned = Boolean(data.thread?.pinned);
+  console.error(`pingu-send: thread ${threadId}: ${turns} earlier turns from ${source}${pinned ? ', pinned' : ''}${options.force ? ', --force' : ''}`);
+  if (pinned) return;
+  if (source.startsWith('bot:') && turns >= FORCE_MAX_TURNS) {
+    fail(`thread ${threadId} already has ${turns} turns from ${source} (hard limit ${FORCE_MAX_TURNS}, even with --force). Start a new thread with a handover summary of where things stand (pingu-send <bot> --title "...") instead of growing this one.`, 3);
+  }
+  if (turns >= MAX_TURNS && !options.force) {
+    fail(`thread ${threadId} already has ${turns} turns from ${source} (limit ${MAX_TURNS}). Start a new thread with a handover summary of where things stand (pingu-send <bot> --title "..."), or pass --force if this thread is meant to be long-lived (--force only reaches ${FORCE_MAX_TURNS} turns for bot senders).`, 3);
+  }
+}
+
+function getJson(url) {
+  return new Promise((resolve, reject) => {
+    const req = http.get(url, { timeout: 5000 }, (res) => {
+      let out = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (out += chunk));
+      res.on('error', reject);
+      res.on('end', () => {
+        if (res.statusCode < 200 || res.statusCode >= 300) return reject(Object.assign(new Error(`HTTP ${res.statusCode}`), { status: res.statusCode }));
+        try {
+          const data = JSON.parse(out);
+          if (!data || typeof data !== 'object') throw new Error('not an object');
+          resolve(data);
+        } catch {
+          reject(new Error('invalid JSON'));
+        }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', reject);
+  });
+}

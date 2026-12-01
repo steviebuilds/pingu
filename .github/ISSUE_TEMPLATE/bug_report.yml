@@ -1,0 +1,58 @@
+name: Bug report
+description: Something in Pingu doesn't work as the docs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Remove names, emails, hostnames, tokens and anything else personal from what you paste. For a security problem, use the Security tab instead (see SECURITY.md).
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Run `pingu-send chief-of-staff --title "Test" --wait`
+        2. …
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Server
+        - Mac app
+        - iPhone or watch app
+        - Routines or heartbeat
+        - Reminders
+        - Setup (pingu init, doctor)
+        - Claude accounts
+        - Docs
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Server version
+      description: The `version` from `curl -s http://127.0.0.1:7470/api/health`, or the engine commit.
+    validations:
+      required: true
+  - type: input
+    id: platform
+    attributes:
+      label: Host and devices
+      placeholder: Ubuntu 24.04, Node 22.13, Claude Code 2.x; iPhone on iOS 26.1
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The relevant lines from `journalctl --user -u pingu-server`, with personal details removed.
+      render: text

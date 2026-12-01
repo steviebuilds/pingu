@@ -1,0 +1,6 @@
+{
+  "_note": "Labels for the `business` id on question cards (server/questions.mjs). An id that is not listed shows as written. Edits show on the next card; no restart.",
+  "northwind": "Northwind Bakery",
+  "acme": "Acme Robotics",
+  "personal": "Personal"
+}

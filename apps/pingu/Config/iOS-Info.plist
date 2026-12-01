@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>PinguDefaultServerURL</key>
+	<string>$(PINGU_DEFAULT_SERVER_URL)</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pingu records voice notes for your bots.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Pingu uses the camera so you can take a photo and send it to your bots.</string>
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>$(PINGU_BUNDLE_PREFIX).pingu.thread</string>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+</dict>
+</plist>

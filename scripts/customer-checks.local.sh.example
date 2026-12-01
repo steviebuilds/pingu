@@ -1,0 +1,11 @@
+# Your own customer checks. Copy this file to <data folder>/scripts/customer-checks.local.sh and edit it.
+# scripts/customer-checks.sh sources it, so the heartbeat runs every check hourly and scripts/fast-probe.sh runs the "fast" ones every 10 minutes.
+#
+#   check <id> <fast|hourly> <timeout seconds> <command...>
+#
+# <id> is lower-case letters, digits and hyphens, unique and stable (open alarms are keyed by it).
+# "fast": cheap HTTP or log checks, a few seconds each. "hourly": anything slower.
+# The command prints BROKEN: <What>: <details> for a customer-facing problem, URGENT: <text> for something that cannot wait,
+# and exits 0 when it managed to check. The output contract is documented at the top of scripts/lib/customer-broken.sh.
+
+check northwind-orders fast 30 "$PINGU_DATA/scripts/checks/northwind-orders.sh"

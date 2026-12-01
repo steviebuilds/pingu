@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a security vulnerability
+    url: https://github.com/steviebuilds/pingu/security/advisories/new
+    about: Report security issues privately, not as an issue.
+  - name: Documentation
+    url: https://github.com/steviebuilds/pingu/tree/main/docs
+    about: Setup, configuration and operations guides.

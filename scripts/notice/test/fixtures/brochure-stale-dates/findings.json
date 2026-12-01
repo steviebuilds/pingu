@@ -1,0 +1,20 @@
+{"findings":[
+  {
+    "check": "date-mismatch",
+    "entity": "Summer enrolment date in the term brochure",
+    "title": "Summer brochure still has last year's enrolment and term dates",
+    "values": ["Enrolment opens Monday 6 May at 10AM", "Term: Tuesday 14 May – Friday 19 July", "Thursday 15 May 2031, 9:00am WEST"],
+    "evidence": [
+      {"source": "1-drive.txt", "quote": "Enrolment opens Monday 6 May at 10AM"},
+      {"source": "1-drive.txt", "quote": "Term: Tuesday 14 May – Friday 19 July"},
+      {"source": "facts.md", "quote": "Summer enrolment opens: Thursday 15 May 2031, 9:00am WEST"},
+      {"source": "events.txt", "quote": "Placement test evening"}
+    ],
+    "deadline": "2031-05-14T17:30:00Z",
+    "confidence": 0.9,
+    "impact": 3,
+    "owner": "alex@nw.example.com",
+    "why": "Page 3 looks like it came from the 2030 brochure, and the placement test evening, where printed copies go out, is the night before enrolment opens.",
+    "draft": "Hi Alex, quick heads-up on the brochure before tomorrow's placement tests. Page 3 says \"Enrolment opens Monday 6 May at 10AM\" and \"Term: Tuesday 14 May – Friday 19 July\". Those look like they may be left over from last year, since enrolment opens Thursday 15 May at 9:00am WEST. This may still be a working draft, but worth a look before the copies are printed. Thanks!"
+  }
+]}

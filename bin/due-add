@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Adds a planned step to the due file (state/due.tsv) that scripts/due-check.sh, run by the hourly
+# heartbeat, sends at the set time (see the header of scripts/due-check.sh).
+#
+#   due-add [--until <ISO>] <when-ISO> <bot> <thread-id|-> <brief-path> [pingu-send flags...]
+#   due-add --list
+#
+# <when-ISO>   due time with an offset, e.g. 2027-01-20T06:30:00+00:00
+# --until      optional window end (same format, after <when-ISO>); past it the step is reported, not sent.
+#              It goes before the four positional arguments.
+# <bot>        a bot id in bots.json
+# <thread-id>  an existing Pingu thread (thr_...) to continue, or - to start a new one
+# <brief-path> the prompt to send; relative paths resolve against the current directory, then the data dir
+# flags        everything after the brief path; only --model <v>, --effort <v>, --fast, --no-fast and --force
+#              are accepted (--wait would block the heartbeat; anything else is refused). They are split on
+#              spaces when sent (no quoting), e.g. --model claude-opus-5-5 --effort xhigh.
+# --list       prints the entries not yet sent, expired or given up.
+#
+# The due file, bots.json and relative brief paths are those of the data dir (PINGU_DATA_DIR).
+# Exits 2 on bad input, with the reason on stderr. Overridable for tests: DUE_FILE, DUE_STATE, BOTS_JSON, PINGU_ENV_FILE, PINGU_TZ.
+set -uo pipefail
+
+. "$(dirname "$(readlink -f "$0")")/../scripts/lib/paths.sh"
+pingu_load_env
+DUE_FILE="${DUE_FILE:-$PINGU_DATA/state/due.tsv}"
+DUE_STATE="${DUE_STATE:-$PINGU_DATA/state/due}"
+BOTS_JSON="${BOTS_JSON:-$PINGU_DATA/bots.json}"
+TZ_NAME="${PINGU_TZ:-UTC}"
+USAGE='usage: due-add [--until <ISO>] <when-ISO> <bot> <thread-id|-> <brief-path> [pingu-send flags...] | due-add --list'
+
+die() { echo "due-add: $1" >&2; echo "$USAGE" >&2; exit 2; }
+fmt_time() { TZ="$TZ_NAME" date -d "@$1" '+%a %d %b %H:%M'; }
+
+if [ "${1:-}" = "--list" ]; then
+  [ -f "$DUE_FILE" ] || { echo "No due file yet ($DUE_FILE)."; exit 0; }
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    { [ -z "$trimmed" ] || [[ "$trimmed" == \#* ]]; } && continue
+    key=$(printf '%s' "$line" | sha1sum | cut -d' ' -f1)
+    skip=0
+    for log in done.log expired.log giveup.log; do
+      [ -f "$DUE_STATE/$log" ] && grep -q -- "^$key	" "$DUE_STATE/$log" && skip=1
+    done
+    [ "$skip" = 1 ] && continue
+    echo "${line//$'\t'/ | }"; n=$((n + 1))
+  done < "$DUE_FILE"
+  [ "$n" = 0 ] && echo "No pending due steps."
+  exit 0
+fi
+
+until_iso=""
+if [ "${1:-}" = "--until" ]; then
+  [ $# -ge 2 ] || die "--until needs a time"
+  until_iso="$2"; shift 2
+fi
+[ $# -ge 4 ] || die "need <when-ISO> <bot> <thread-id|-> <brief-path>"
+when_iso="$1"; bot="$2"; thread="$3"; brief_arg="$4"; shift 4
+# Flags are a whitelist. --wait would block the heartbeat past systemd's timeout (and re-send every hour); a
+# trailing --until would make pingu-send exit 2 for ever.
+flag_list=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --model|--effort)
+      { [ $# -ge 2 ] && [[ "$2" != --* ]]; } || die "$1 needs a value"
+      flag_list+=("$1" "$2"); shift 2 ;;
+    --fast|--no-fast|--force) flag_list+=("$1"); shift ;;
+    --until) die "--until is in the wrong place: put --until <ISO> before <when-ISO>" ;;
+    *) die "flag '$1' is not allowed (only --model <v>, --effort <v>, --fast, --no-fast, --force)" ;;
+  esac
+done
+flags="${flag_list[*]:-}"; [ -z "$flags" ] && flags=-
+
+for v in "$when_iso" "$until_iso" "$bot" "$thread" "$brief_arg" "$flags"; do
+  case "$v" in *$'\t'*|*$'\n'*|*$'\r'*) die "no tabs or line breaks allowed in any field" ;; esac
+done
+
+when_ts=$(date -d "$when_iso" +%s 2>/dev/null) || die "can't read the time '$when_iso' (use e.g. 2027-01-20T06:30:00+00:00)"
+case "$when_iso" in *[+-][0-9][0-9]:[0-9][0-9]|*Z) ;; *) die "the time '$when_iso' needs an offset, e.g. +01:00" ;; esac
+if [ -n "$until_iso" ]; then
+  until_ts=$(date -d "$until_iso" +%s 2>/dev/null) || die "can't read the --until time '$until_iso'"
+  case "$until_iso" in *[+-][0-9][0-9]:[0-9][0-9]|*Z) ;; *) die "the --until time '$until_iso' needs an offset, e.g. +01:00" ;; esac
+  [ "$until_ts" -gt "$when_ts" ] || die "--until must be later than the due time"
+  [ "$until_ts" -gt "$(date +%s)" ] || die "window already over: --until $until_iso is in the past"
+else
+  until_iso=-
+fi
+
+[ -f "$BOTS_JSON" ] || die "no bots file at $BOTS_JSON"
+jq -e --arg b "$bot" 'type == "object" and has($b) and ($b | startswith("_") | not)' "$BOTS_JSON" > /dev/null 2>&1 \
+  || die "unknown bot '$bot' (not in bots.json)"
+
+{ [ "$thread" = - ] || [[ "$thread" == thr_* ]]; } || die "thread must be - or start with thr_, got '$thread'"
+
+if [ -f "$brief_arg" ]; then brief_abs=$(realpath "$brief_arg")
+elif [ -f "$PINGU_DATA/$brief_arg" ]; then brief_abs=$(realpath "$PINGU_DATA/$brief_arg")
+else die "brief file not found: $brief_arg"; fi
+[ -s "$brief_abs" ] || die "brief file is empty: $brief_arg"
+case "$brief_abs" in "$PINGU_DATA"/*) brief="${brief_abs#"$PINGU_DATA"/}" ;; *) brief="$brief_abs" ;; esac
+
+now=$(date +%s)
+[ "$when_ts" -lt "$now" ] && echo "due-add: warning: $when_iso is in the past; the next heartbeat tick will send it." >&2
+
+mkdir -p "$(dirname "$DUE_FILE")"
+line=$(printf '%s\t%s\t%s\t%s\t%s\t%s' "$when_iso" "$bot" "$thread" "$brief" "$flags" "$until_iso")
+exec 9>>"$DUE_FILE"
+flock 9
+if [ ! -s "$DUE_FILE" ]; then
+  printf '# Planned steps for scripts/due-check.sh (sent by the hourly heartbeat). Add with bin/due-add.\n# Tab-separated: due ISO with offset | bot | thread-id or - | brief path (repo-relative or absolute) | extra pingu-send flags or - (split on spaces) | window-end ISO or -\n' >&9
+fi
+printf '%s\n' "$line" >&9
+
+# The heartbeat fires at about :01 each hour: the first tick at or after the later of now and the due time.
+base=$(( when_ts > now ? when_ts : now ))
+tick=$(( base / 3600 * 3600 + 60 ))
+[ "$tick" -lt "$base" ] && tick=$(( tick + 3600 ))
+echo "Added: ${line//$'\t'/ | }"
+echo "Sent by the first heartbeat tick after $(fmt_time "$when_ts") (about hourly at :01, so around $(fmt_time "$tick") $TZ_NAME)."

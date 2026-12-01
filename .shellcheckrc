@@ -1,0 +1,5 @@
+# Sourced libraries have no shebang and share variables with the scripts that source them (SC1090, SC1091, SC2034, SC2148, SC2154).
+# The rest are deliberate in the scripts that trip them: a literal ~ in a pattern (SC2088), glob matching on the right of [[ ]] (SC2053),
+# ls | grep in a listing (SC2010), local-style assignment in tests (SC2155, SC1007) and a helper that takes no arguments (SC2120).
+shell=bash
+disable=SC1090,SC1091,SC2034,SC2148,SC2154,SC2088,SC2053,SC2010,SC2155,SC1007,SC2120

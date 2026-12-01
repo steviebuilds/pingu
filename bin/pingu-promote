@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Puts a routine thread in the owner's list (POST /api/threads/:id/promote on localhost), for a routine run that is worth knowing
+// about but doesn't need them (needing them is NEEDS_OWNER or a question card, which promote it themselves).
+//
+//   pingu-promote [--thread <id>] [--title <what it is about>]
+//
+// Inside a run the thread defaults to $PINGU_THREAD_ID; outside one --thread is required (exit 2). A routine thread sits in
+// the owner's Routines view until it is promoted; promoted, it shows in its bot's list like any thread (for the Chief of Staff:
+// the Chief of Staff list) and still counts as one of its routine's recent runs. Idempotent: a thread with no routine, or one
+// already promoted, is left as it is. --title says what the thread is about in 2–6 words ("Acme: staging price list");
+// without it the server titles the thread from this run's final reply. A title the owner gave the thread is never replaced.
+// A promotion does not push or flag the owner. Prints the thread's title.
+// Exit codes: 0 ok, 1 failed, 2 bad usage, 4 no such thread.
+'use strict';
+const http = require('node:http');
+
+const USAGE = 'usage: pingu-promote [--thread <id>] [--title <what it is about>]';
+const args = process.argv.slice(2);
+const options = {};
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (arg === '--thread' || arg === '--title') {
+    if (args[i + 1] === undefined) fail(`${arg} needs a value`, 2);
+    options[arg.slice(2)] = args[++i];
+  } else fail(`${arg.startsWith('--') ? 'unknown option' : 'unexpected argument'} ${arg}\n${USAGE}`, 2);
+}
+const threadId = options.thread ?? process.env.PINGU_THREAD_ID;
+if (!threadId) fail('--thread is required outside a run (no $PINGU_THREAD_ID)', 2);
+if (options.title !== undefined && !options.title.trim()) fail('--title can\'t be empty', 2);
+
+const base = process.env.PINGU_URL || 'http://127.0.0.1:7470';
+
+function fail(message, code = 1) {
+  console.error(`pingu-promote: ${message}`);
+  process.exit(code);
+}
+
+const body = JSON.stringify(options.title === undefined ? {} : { title: options.title.trim() });
+const url = new URL(`/api/threads/${encodeURIComponent(threadId)}/promote`, base);
+const req = http.request(url, { method: 'POST', timeout: 10_000, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+  let out = '';
+  res.setEncoding('utf8');
+  res.on('data', (chunk) => (out += chunk));
+  res.on('error', (error) => fail(error.message));
+  res.on('end', () => {
+    let data;
+    try {
+      data = JSON.parse(out);
+    } catch {
+      fail(`HTTP ${res.statusCode}: ${out.slice(0, 500)}`);
+    }
+    if (res.statusCode === 404 && /thread/i.test(data.error ?? '')) fail(data.error, 4);
+    if (res.statusCode >= 300) fail(data.error ?? `HTTP ${res.statusCode}`);
+    console.log(data.thread.title);
+  });
+});
+req.on('timeout', () => req.destroy(new Error('timed out')));
+req.on('error', (error) => fail(`can't reach the Pingu server at ${url.origin}: ${error.message}`));
+req.end(body);

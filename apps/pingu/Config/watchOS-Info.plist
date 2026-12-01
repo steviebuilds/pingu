@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>WKApplication</key>
+	<true/>
+	<key>WKCompanionAppBundleIdentifier</key>
+	<string>$(PINGU_BUNDLE_PREFIX).pingu.ios</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Pingu records voice notes for your bots.</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>audio</string>
+	</array>
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>$(PINGU_BUNDLE_PREFIX).pingu.thread</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,11 @@
+{
+  "_note": "Copy to accounts.json in your data folder. The ordered Claude account pool: tiers follow this order, and accounts sharing a group count as one tier (the server picks the least-used seat by the plan gauge in state/usage-limits.json). An enabled account is skipped while it is cooling or from its switchBy date; on a usage-limit error the account cools down and the run moves on. configDir is the CLAUDE_CONFIG_DIR the server runs claude with; onlyFor limits an account to some bots. Log in once per account with CLAUDE_CONFIG_DIR=<configDir> claude, then /login.",
+  "pool": [
+    {
+      "name": "main",
+      "email": "alex@example.com",
+      "configDir": "~/.claude",
+      "enabled": true
+    }
+  ]
+}

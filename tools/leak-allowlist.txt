@@ -1,0 +1,26 @@
+# Strings the leak guard accepts. One literal per line; "path-glob :: literal" limits it to matching files.
+# A finding is ignored when its text sits inside an allowed literal that appears on the same line.
+# Keep every entry as narrow as possible: an entry here is a hole in the guard.
+
+# Example users and a CI home directory.
+/home/alex
+/Users/alex
+/home/user
+/home/username
+/Users/Shared
+/home/runner
+
+# SSH remotes of public hosts.
+git@github.com
+git@gitlab.com
+
+# Placeholder Apple team ID used in docs, the env example and tests.
+ABCDE12345
+
+# Documented example addresses in the CGNAT range 100.64.0.0/10 (the rule's own description).
+100.64.0.0
+
+# Deliberate fakes in tests.
+scripts/notice/test/*.mjs :: -----BEGIN RSA PRIVATE KEY-----
+scripts/notice/test/*.mjs :: a+b@x.io
+

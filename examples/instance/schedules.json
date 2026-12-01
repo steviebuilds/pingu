@@ -1,0 +1,31 @@
+{
+  "_note": "Your routines: the one list of what runs on a schedule. scripts/install-timers.sh writes systemd user timers (pingu-<id>.timer) on Linux or launchd agents on macOS from it, and the Pingu server shows it in the apps' Routines view. Times are in the owner's time zone (PINGU_TZ in pingu.env) unless anyZone is true. A routine has either a prompt (sent to its bot) or a script (model-free; it may start a thread itself), and may add \"follows\": a file in the data folder that the bot reads first. Prompt routines may set \"model\" and \"effort\"; effort defaults to medium. \"deliver\": \"list\" puts a routine's thread in the bot's list from the start; otherwise it stays in the Routines view until it needs the owner. \"when\" is hourly, HH:MM, <Day> HH:MM, <Day>..<Day> HH:MM or *:0/N (days as Mon, Tue and so on); other systemd OnCalendar forms work on Linux only and the installer refuses them on macOS.",
+  "heartbeat": {
+    "name": "Heartbeat",
+    "bot": "chief-of-staff",
+    "description": "Checks production, calendars, GitHub and the host's memory without a model, and runs your checks.d scripts; starts a lead bot thread only when something new turns up.",
+    "when": "hourly",
+    "anyZone": true,
+    "randomDelaySec": 120,
+    "timeoutSec": 540,
+    "script": "scripts/heartbeat.sh"
+  },
+  "brief": {
+    "name": "Morning brief",
+    "bot": "chief-of-staff",
+    "description": "The lead bot writes the owner's morning brief: today, what needs them, what changed overnight.",
+    "when": "Mon..Fri 07:30",
+    "title": "Morning brief",
+    "deliver": "list",
+    "prompt": "Write the morning brief for today: what is on the calendar, what needs the owner's decision, and what changed overnight. Keep it short, with the outcome first."
+  },
+  "host-watch": {
+    "name": "Host watch",
+    "bot": "chief-of-staff",
+    "description": "Model-free check of the host's memory, pressure, swap and disk every 15 minutes; starts a lead bot thread only for problems it can't fix.",
+    "when": "*:0/15",
+    "anyZone": true,
+    "timeoutSec": 60,
+    "script": "scripts/host-watch.sh"
+  }
+}

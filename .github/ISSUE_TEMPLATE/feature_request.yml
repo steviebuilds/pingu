@@ -1,0 +1,21 @@
+name: Feature request
+description: Suggest a change to Pingu.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: The problem
+      description: What you're trying to do and what gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What you'd like
+      description: The change you have in mind, if any.
+  - type: textarea
+    id: workaround
+    attributes:
+      label: What you do now
+      description: Could a skill, a checks.d script or a routine in your own data dir do it instead? Pingu keeps setup-specific features out of the engine.

@@ -1,0 +1,10 @@
+title = "Pingu engine"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Deliberately fake credentials in the noticer's secret-filter tests"
+condition = "AND"
+paths = ['''(^|/)scripts/notice/test/filter\.test\.mjs$''']
+regexes = ['''^(AKIA|ASIA)ABCDEFGHIJKLMNOP$''', '''^abcdefghij1234$''']

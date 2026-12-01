@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Registers "send this brief to this bot when <something happens>" in the reminder file (state/remind.tsv).
+#
+#   remind-on [--days N | --expires <ISO>] <event-pattern> <bot> <thread-id|-> <brief-path> [pingu-send flags...]
+#   remind-on --check '<cmd>' [--timeout <s>] [--days N | --expires <ISO>] <bot> <thread-id|-> <brief-path> [pingu-send flags...]
+#   remind-on --list
+#
+# <event-pattern>  a bash glob, matched case-insensitively against the whole event key when scripts/remind-fire.sh <key> runs
+#                  (e.g. 'wifi:Hotel Lobby*', which a laptop's Wi-Fi hook fires as wifi:<network name>). Not empty, no
+#                  tabs or line breaks. Pushed, not polled: nothing runs until the event is fired.
+# --check <cmd>    for events with no hook: a read-only command polled hourly by scripts/remind-check.sh (from the heartbeat), run as
+#                  `timeout <s> bash -c "<cmd>"` from the data dir with stdin /dev/null. Exit 0 = true; anything else
+#                  (1 = false, 124 = timed out, 255 = ssh failed) = not yet. Ready-made ones are in scripts/checks/. It is run
+#                  once at registration and the result is reported (it registers either way).
+# --timeout <s>    seconds a --check may run (1 to 120, default 30); only with --check.
+# --days N         give up after N days (1 to 30, default 7); --expires <ISO with offset> gives up at that time (at most 30
+#                  days out). At expiry the bot gets a short note instead of the brief. Not both.
+# <bot>            a bot id in bots.json
+# <thread-id>      an existing Pingu thread (thr_...) to continue, or - to start a new one
+# <brief-path>     the prompt to send; relative paths resolve against the current directory, then the data dir
+# flags            everything after the brief path; only --model <v>, --effort <v>, --fast, --no-fast and --force are accepted
+#                  (--wait would block the sender). They are split on spaces when sent, e.g. --model claude-opus-5-5 --effort xhigh.
+# --list           prints the entries still pending (both kinds), with a check's last result and time.
+#
+# One-shot: a reminder fires once and is then finished.
+# The reminder file, bots.json and relative brief paths are those of the data dir (PINGU_DATA_DIR).
+# Exits 2 on bad input, with the reason on stderr. Overridable for tests: REMIND_FILE, REMIND_STATE, BOTS_JSON, PINGU_ENV_FILE, PINGU_TZ.
+set -uo pipefail
+
+. "$(dirname "$(readlink -f "$0")")/../scripts/lib/paths.sh"
+pingu_load_env
+REMIND_FILE="${REMIND_FILE:-$PINGU_DATA/state/remind.tsv}"
+REMIND_STATE="${REMIND_STATE:-$PINGU_DATA/state/remind}"
+BOTS_JSON="${BOTS_JSON:-$PINGU_DATA/bots.json}"
+TZ_NAME="${PINGU_TZ:-UTC}"
+USAGE='usage: remind-on [--days N | --expires <ISO>] <event-pattern> <bot> <thread-id|-> <brief-path> [flags...] | remind-on --check <cmd> [--timeout <s>] [--days N | --expires <ISO>] <bot> <thread-id|-> <brief-path> [flags...] | remind-on --list'
+
+die() { echo "remind-on: $1" >&2; echo "$USAGE" >&2; exit 2; }
+fmt_time() { TZ="$TZ_NAME" date -d "@$1" '+%a %d %b %H:%M'; }
+
+if [ "${1:-}" = "--list" ]; then
+  [ -f "$REMIND_FILE" ] || { echo "No reminder file yet ($REMIND_FILE)."; exit 0; }
+  n=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    trimmed="${line#"${line%%[![:space:]]*}"}"
+    { [ -z "$trimmed" ] || [[ "$trimmed" == \#* ]]; } && continue
+    key=$(printf '%s' "$line" | sha1sum | cut -d' ' -f1)
+    skip=0
+    for log in done.log expired.log giveup.log bad.log; do
+      [ -f "$REMIND_STATE/$log" ] && grep -q -- "^$key	" "$REMIND_STATE/$log" && skip=1
+    done
+    [ "$skip" = 1 ] && continue
+    IFS=$'\x1f' read -ra f <<< "${line//$'\t'/$'\x1f'}"
+    trigger="${f[3]:-?}"
+    last=""
+    if [ "${trigger%%:*}" = check ]; then
+      last=" | last check: not checked yet"
+      if [ -f "$REMIND_STATE/last.tsv" ]; then
+        row=$(grep -- "^$key	" "$REMIND_STATE/last.tsv" | tail -n 1)
+        if [ -n "$row" ]; then
+          IFS=$'\t' read -r _ when rc <<< "$row"
+          last=" | last check: exit ${rc:-?} at $(TZ="$TZ_NAME" date -d "$when" '+%a %d %b %H:%M' 2>/dev/null || echo "$when")"
+        fi
+      fi
+    fi
+    exp_ts=$(date -d "${f[1]:-}" +%s 2>/dev/null) && exp="$(fmt_time "$exp_ts")" || exp="${f[1]:-?}"
+    echo "trigger: $trigger | to: ${f[4]:-?} (${f[5]:--}) | brief: ${f[6]:-?} | flags: ${f[7]:--} | expires: $exp$last"
+    n=$((n + 1))
+  done < "$REMIND_FILE"
+  [ "$n" = 0 ] && echo "No pending reminders."
+  exit 0
+fi
+
+days=""; expires_iso=""; timeout_s=""; check_cmd=""; have_check=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --days) [ $# -ge 2 ] || die "--days needs a number"; days="$2"; shift 2 ;;
+    --expires) [ $# -ge 2 ] || die "--expires needs a time"; expires_iso="$2"; shift 2 ;;
+    --timeout) [ $# -ge 2 ] || die "--timeout needs a number of seconds"; timeout_s="$2"; shift 2 ;;
+    --check) [ $# -ge 2 ] || die "--check needs a command"; check_cmd="$2"; have_check=1; shift 2 ;;
+    --*) die "unknown option '$1'" ;;
+    *) break ;;
+  esac
+done
+if [ "$have_check" = 1 ]; then
+  [ $# -ge 3 ] || die "need <bot> <thread-id|-> <brief-path> after --check"
+  [ -n "$check_cmd" ] || die "the check command is empty"
+  trigger="check:$check_cmd"; bot="$1"; thread="$2"; brief_arg="$3"; shift 3
+  timeout_s="${timeout_s:-30}"
+  { [[ "$timeout_s" =~ ^[0-9]+$ ]] && [ "$timeout_s" -ge 1 ] && [ "$timeout_s" -le 120 ]; } || die "--timeout must be 1 to 120 seconds"
+else
+  [ -z "$timeout_s" ] || die "--timeout only goes with --check"
+  [ $# -ge 4 ] || die "need <event-pattern> <bot> <thread-id|-> <brief-path>"
+  [ -n "$1" ] || die "the event pattern is empty"
+  trigger="event:$1"; bot="$2"; thread="$3"; brief_arg="$4"; shift 4
+  timeout_s=-
+fi
+[ -z "$days" ] || [ -z "$expires_iso" ] || die "give --days or --expires, not both"
+[ -z "$days" ] || { [[ "$days" =~ ^[0-9]+$ ]] && [ "$days" -ge 1 ] && [ "$days" -le 30 ]; } || die "--days must be 1 to 30"
+
+flag_list=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --model|--effort)
+      { [ $# -ge 2 ] && [[ "$2" != --* ]]; } || die "$1 needs a value"
+      flag_list+=("$1" "$2"); shift 2 ;;
+    --fast|--no-fast|--force) flag_list+=("$1"); shift ;;
+    --days|--expires|--timeout|--check) die "$1 is in the wrong place: put it before the other arguments" ;;
+    *) die "flag '$1' is not allowed (only --model <v>, --effort <v>, --fast, --no-fast, --force)" ;;
+  esac
+done
+flags="${flag_list[*]:-}"; [ -z "$flags" ] && flags=-
+
+for v in "$trigger" "$expires_iso" "$bot" "$thread" "$brief_arg" "$flags"; do
+  case "$v" in *$'\t'*|*$'\n'*|*$'\r'*) die "no tabs or line breaks allowed in any field" ;; esac
+done
+
+now=$(date +%s)
+if [ -n "$expires_iso" ]; then
+  expires_ts=$(date -d "$expires_iso" +%s 2>/dev/null) || die "can't read the --expires time '$expires_iso' (use e.g. 2031-06-08T15:00:00+01:00)"
+  case "$expires_iso" in *[+-][0-9][0-9]:[0-9][0-9]|*Z) ;; *) die "the --expires time '$expires_iso' needs an offset, e.g. +01:00" ;; esac
+  [ "$expires_ts" -gt "$now" ] || die "--expires $expires_iso is in the past"
+  [ "$expires_ts" -le $(( now + 30 * 86400 )) ] || die "--expires is more than 30 days away"
+else
+  expires_ts=$(( now + ${days:-7} * 86400 ))
+fi
+expires_out=$(date -d "@$expires_ts" '+%FT%T%:z')
+
+[ -f "$BOTS_JSON" ] || die "no bots file at $BOTS_JSON"
+jq -e --arg b "$bot" 'type == "object" and has($b) and ($b | startswith("_") | not)' "$BOTS_JSON" > /dev/null 2>&1 \
+  || die "unknown bot '$bot' (not in bots.json)"
+
+{ [ "$thread" = - ] || [[ "$thread" == thr_* ]]; } || die "thread must be - or start with thr_, got '$thread'"
+
+if [ -f "$brief_arg" ]; then brief_abs=$(realpath "$brief_arg")
+elif [ -f "$PINGU_DATA/$brief_arg" ]; then brief_abs=$(realpath "$PINGU_DATA/$brief_arg")
+else die "brief file not found: $brief_arg"; fi
+[ -s "$brief_abs" ] || die "brief file is empty: $brief_arg"
+case "$brief_abs" in "$PINGU_DATA"/*) brief="${brief_abs#"$PINGU_DATA"/}" ;; *) brief="$brief_abs" ;; esac
+
+mkdir -p "$(dirname "$REMIND_FILE")"
+line=$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$(date -u -d "@$now" +%FT%TZ)" "$expires_out" "$timeout_s" "$trigger" "$bot" "$thread" "$brief" "$flags")
+exec 9>>"$REMIND_FILE"
+flock 9
+if [ ! -s "$REMIND_FILE" ]; then
+  printf '# Event reminders (remind-on). Event entries are fired by scripts/remind-fire.sh; check entries and expiry notes are handled hourly by scripts/remind-check.sh.\n# Tab-separated: added ISO | expires ISO with offset | check timeout seconds or - | trigger (event:<glob> or check:<command>) | bot | thread-id or - | brief path (data-dir-relative or absolute) | extra pingu-send flags or - (split on spaces)\n' >&9
+fi
+printf '%s\n' "$line" >&9
+
+echo "Added: ${line//$'\t'/ | }"
+if [ "$have_check" = 0 ]; then
+  echo "Fires when something runs scripts/remind-fire.sh with an event key matching '${trigger#event:}' (until $(fmt_time "$expires_ts") $TZ_NAME)."
+  exit 0
+fi
+(cd "$PINGU_DATA" && timeout --kill-after=5 "$timeout_s" bash -c "$check_cmd" < /dev/null > /dev/null 2>&1)
+rc=$?
+if [ "$rc" = 0 ]; then
+  echo "Warning: the condition is ALREADY true: it will fire on the next heartbeat pass (within the hour)."
+else
+  echo "Condition is false now (exit $rc). Polled hourly by the heartbeat until $(fmt_time "$expires_ts") $TZ_NAME."
+fi

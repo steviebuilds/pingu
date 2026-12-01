@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Prints the next unused question ID for the owner (Q<n>) and records it, so parallel threads never
+# get the same one.
+#
+#   next-q        → Q12
+#
+# The number is one past the highest of: the last ID this script issued (state/next-q), and every
+# Q<n> in gates.md and memory/*.md, so IDs assigned by hand are never reused either. The whole
+# read-compute-write happens under flock on state/next-q.lock.
+# Overridable for tests: NEXT_Q_STATE (state dir), NEXT_Q_SOURCES (space-separated files).
+set -euo pipefail
+. "$(dirname "$(readlink -f "$0")")/../scripts/lib/paths.sh"
+STATE="${NEXT_Q_STATE:-$PINGU_DATA/state}"
+mkdir -p "$STATE"
+
+exec 9>"$STATE/next-q.lock"
+flock -w 30 9 || { echo "next-q: couldn't get the lock on $STATE/next-q.lock" >&2; exit 1; }
+
+if [ -n "${NEXT_Q_SOURCES:-}" ]; then read -r -a sources <<< "$NEXT_Q_SOURCES"; else sources=("$PINGU_DATA/gates.md" "$PINGU_DATA"/memory/*.md); fi
+seen=$(cat "${sources[@]}" 2>/dev/null | grep -ohE '\bQ[0-9]{1,6}\b' | tr -d Q | sed 's/^0*//; s/^$/0/' | sort -n | tail -1 || true)
+last=$(cat "$STATE/next-q" 2>/dev/null || true)
+[[ "$last" =~ ^[0-9]{1,9}$ ]] || last=0
+seen=$((10#${seen:-0})); last=$((10#$last))
+n=$(( seen > last ? seen : last ))
+n=$((n + 1))
+echo "$n" > "$STATE/next-q.tmp" && mv "$STATE/next-q.tmp" "$STATE/next-q"
+echo "Q$n"

@@ -1,0 +1,42 @@
+{
+  "_note": "Replay of a made-up day, 13 May 2031: Alex uploads the summer term brochure with last year's enrolment and term dates. now = 20:30Z, about 21 h before the placement test evening. All data in this fixture is invented; brochure.txt and newsletter-2031-05-12.txt stand in for untrusted data.",
+  "now": "2031-05-13T20:30:00Z",
+  "business": "northwind",
+  "items": [
+    {
+      "source": "drive",
+      "kind": "new",
+      "title": "Drive (northwind): new \"Summer Brochure 2031 (print).docx\" by alex@nw.example.com",
+      "when": "2031-05-13T09:10:00Z",
+      "owner": "alex@nw.example.com",
+      "file": "brochure.txt"
+    },
+    {
+      "source": "email",
+      "kind": "new",
+      "title": "Email (northwind): \"Summer term: placement tests this week\" from hello@northwind.example.com",
+      "when": "2031-05-12T07:11:38Z",
+      "owner": "hello@northwind.example.com",
+      "file": "newsletter-2031-05-12.txt"
+    }
+  ],
+  "events": [
+    {
+      "account": "northwind",
+      "business": "northwind",
+      "id": "fixture-evt-placement",
+      "start": "2031-05-14T17:30:00Z",
+      "end": "2031-05-14T18:30:00Z",
+      "summary": "Placement test evening"
+    },
+    {
+      "account": "northwind",
+      "business": "northwind",
+      "id": "fixture-evt-enrolment",
+      "start": "2031-05-15T08:00:00Z",
+      "end": "2031-05-15T08:30:00Z",
+      "summary": "Enrolment opens"
+    }
+  ],
+  "facts": "facts.md"
+}

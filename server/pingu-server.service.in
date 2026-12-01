@@ -1,0 +1,21 @@
+[Unit]
+Description=Pingu server (runs Pingu bots with the claude CLI, API for the Pingu apps)
+After=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=@DATA@
+Environment=PINGU_DATA_DIR=@DATA@
+Environment=PATH=@DATA@/bin:@ENGINE@/bin:@HOME@/.local/bin:@HOME@/.bun/bin:@PATH_EXTRA@/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/snap/bin
+ExecStart=@NODE@ --disable-warning=ExperimentalWarning @ENGINE@/server/index.mjs
+Restart=always
+RestartSec=5
+MemoryMax=10G
+# A bot run that gets OOM-killed fails on its own; the server and other runs keep going.
+OOMPolicy=continue
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

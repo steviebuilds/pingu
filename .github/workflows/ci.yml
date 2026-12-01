@@ -1,0 +1,127 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS_VERSION: 8.30.1
+  GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Server tests
+        working-directory: server
+        run: npm test
+
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Git identity for tests that commit
+        run: |
+          git config --global user.name "Pingu CI"
+          git config --global user.email "ci@example.com"
+      - name: Shell tests
+        run: |
+          status=0
+          for test in scripts/test-*.sh; do
+            echo "::group::$test"
+            "$test" || { echo "::error::$test failed"; status=1; }
+            echo "::endgroup::"
+          done
+          exit "$status"
+      - name: Node tests
+        run: node --disable-warning=ExperimentalWarning --test scripts/notice/test/*.test.mjs scripts/pingu/test/*.test.mjs
+
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Syntax and shellcheck
+        run: |
+          files=$( { for f in bin/*; do head -1 "$f" | grep -qE '^#!.*\b(ba)?sh\b' && echo "$f"; done
+                     git ls-files 'scripts/*.sh' 'tools/*.sh'
+                     echo .githooks/pre-commit; } | sort -u)
+          for f in $files; do bash -n "$f"; done
+          shellcheck --version
+          shellcheck -S warning $files
+      - name: Node syntax
+        run: git ls-files -z '*.mjs' | xargs -0 -n1 node --check
+
+  leaks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Install gitleaks
+        run: |
+          archive="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -fsSL -o "$RUNNER_TEMP/$archive" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/$archive"
+          echo "$GITLEAKS_SHA256  $RUNNER_TEMP/$archive" | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/gitleaks"
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          echo "$RUNNER_TEMP/gitleaks" >> "$GITHUB_PATH"
+      - name: gitleaks over the history
+        run: gitleaks git --no-banner --redact --verbose .
+      - name: gitleaks over the working tree
+        run: gitleaks dir --no-banner --redact --verbose .
+      - name: Leak guard over the tree
+        env:
+          LEAK_DENYLIST: ${{ secrets.LEAK_DENYLIST }}
+        run: tools/leak-guard.sh --all
+
+  init:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Stand in for a logged-in Claude
+        run: |
+          mkdir -p "$HOME/.claude" "$RUNNER_TEMP/fake-bin"
+          echo '{}' > "$HOME/.claude/.credentials.json"
+          printf '#!/bin/sh\nexit 0\n' > "$RUNNER_TEMP/fake-bin/claude"
+          chmod +x "$RUNNER_TEMP/fake-bin/claude"
+          echo "$RUNNER_TEMP/fake-bin" >> "$GITHUB_PATH"
+      - name: pingu init --yes --no-install
+        env:
+          PINGU_OWNER_NAME: Alex
+          PINGU_TZ: Europe/London
+          PINGU_CITY: London
+          PINGU_ALLOWED_LOGINS: alex@example.com
+          PINGU_HOST_NAME: pingu-box
+        run: bin/pingu init --yes --no-install --data-dir "$RUNNER_TEMP/pingu-data"
+      - name: pingu doctor --no-service
+        run: bin/pingu doctor --no-service --data-dir "$RUNNER_TEMP/pingu-data"
+      - name: pingu search
+        run: |
+          printf 'Northwind Bakery invoices are due on Friday.\n' > "$RUNNER_TEMP/pingu-data/memory/ci-note.md"
+          bin/pingu search "northwind invoices" --data-dir "$RUNNER_TEMP/pingu-data" | tee "$RUNNER_TEMP/search.out"
+          grep -q 'memory/ci-note.md:1' "$RUNNER_TEMP/search.out"

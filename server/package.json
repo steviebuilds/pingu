@@ -1,0 +1,15 @@
+{
+  "name": "pingu-server",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs Pingu bots with the claude CLI and serves the Pingu apps",
+  "scripts": {
+    "start": "node --disable-warning=ExperimentalWarning index.mjs",
+    "test": "node --disable-warning=ExperimentalWarning --test test/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22.13"
+  },
+  "packageManager": "pnpm@12.6.0"
+}
