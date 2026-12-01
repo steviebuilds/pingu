@@ -58,7 +58,7 @@ Each question is its own fenced block, which the apps show as a card answered wi
 ````
 ```question
 {"id": "Q12", "title": "Open Northwind Bakery an hour later on Sundays?",
- "context": "Sunday sales before 9:00 have been low for a month, and the baker would start later.",
+ "context": "Sunday sales before 9:00 have been low for a month, and the baker could start an hour later.",
  "due": "2031-03-07T17:00:00+01:00", "business": "northwind",
  "options": [
   {"text": "Yes, open at 9:00 from next Sunday", "recommended": true, "reason": "It matches when customers actually arrive."},
