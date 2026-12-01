@@ -429,7 +429,7 @@ never goes back to Routines. Thread fields: `routine`, `promoted`, `promotedAt` 
   and `promoted` (the Sonnet to Opus handover: `pingu-send <same bot> --model claude-opus-5-5 --source heartbeat`). A known `routine` in the
   body wins over the parent's. A child thread (source `bot:<id>`) is not tagged.
 - **Promoted at creation** (`promoted: true`, `promotedAt` = `createdAt`): the routine's `schedules.json` entry has `"deliver": "list"`
-  (Morning brief, Market prices), or the thread is an alarm by title (`ALARM_TITLE`, for example "🚨 CUSTOMERS BROKEN: sign-up").
+  (Morning brief), or the thread is an alarm by title (`ALARM_TITLE`, for example "🚨 CUSTOMERS BROKEN: sign-up").
   Such a thread is titled like any other (the given title, else the first line of the prompt).
 - A thread created In Routines has `titleSource` `routine` (not in the Thread object) and the title you gave, else
   "<routine name> HH:MM" in `PINGU_TZ` (from `pingu.env`; "Heartbeat 09:03"). Server-made login alerts are never tagged.
@@ -473,7 +473,7 @@ not urgent) run `bin/pingu-promote --title "<what it is about>"`; otherwise it s
 - `bin/pingu-send --routine <id>`: sends `routine`. Outside a bot run (`$PINGU_BOT` unset) and without `--thread`, it
   defaults to `$PINGU_ROUTINE`, which `scripts/heartbeat.sh`, `scripts/host-watch.sh` and any routine script you add export, so the threads they and their helpers start are tagged.
   `scripts/run-scheduled.sh` passes `--routine "$id"` for prompt routines.
-- `schedules.json`: `"deliver": "list"` on a routine makes its threads start promoted (set on `brief` and `prices`).
+- `schedules.json`: `"deliver": "list"` on a routine makes its threads start promoted (set on `brief`).
 
 ## Question cards (server 1.18.0)
 

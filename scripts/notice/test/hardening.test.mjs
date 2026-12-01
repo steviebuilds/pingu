@@ -61,7 +61,7 @@ test('daily caps follow the owner\'s day, not UTC', () => {
   assert.equal(bundlesToday(paths, later, 'UTC').length, 0);
   assert.equal(dayStr(made, 'Europe/Lisbon'), '2031-07-31');
   assert.equal(dayStr(made, 'UTC'), '2031-07-30');
-  assert.match(fmtClock(new Date('2031-05-14T17:30:00Z'), 'Europe/Lisbon'), /18:30 GMT\+1/);
+  assert.match(fmtClock(new Date('2031-05-14T17:30:00Z'), 'Europe/Lisbon'), /18:30 WEST/);
 });
 
 test('quiet hours and away mode are read from the clock and the away file', () => {

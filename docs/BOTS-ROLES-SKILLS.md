@@ -99,12 +99,12 @@ When a bot needs a decision, it ends its reply with one fenced block per questio
 
 ````
 ```question
-{"id": "Q12", "title": "Send Northwind the revised quote today?",
- "context": "They asked for it by Friday; the price matches what they agreed.",
- "due": "2026-03-06T17:00:00+00:00", "business": "northwind",
+{"id": "Q12", "title": "Open Northwind Bakery an hour later on Sundays?",
+ "context": "Sunday sales before 9:00 have been low for a month, and the baker could start an hour later.",
+ "due": "2031-03-07T17:00:00+01:00", "business": "northwind",
  "options": [
-  {"text": "Yes, send it as it is", "recommended": true, "reason": "It matches what they agreed."},
-  {"text": "No, hold it until Monday"}]}
+  {"text": "Yes, open at 9:00 from next Sunday", "recommended": true, "reason": "It matches when customers actually arrive."},
+  {"text": "No, keep the 8:00 opening"}]}
 ```
 ````
 
