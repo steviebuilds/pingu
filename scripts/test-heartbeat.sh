@@ -330,8 +330,8 @@ unset TEST_PINGU_ENV_FILE TEST_DEPLOY_ALERT
 # --- scenario 8: failed routine runs (crew-*.service) from the journal --------------------------
 # jfail <unit> <result> <invocation id> / jok <unit>: append a systemd "Failed with result" or "Finished" entry.
 INV1=399eb06a6e6a4478b1e42256ec36ccc2; INV2=499eb06a6e6a4478b1e42256ec36ccc2
-jfail() { printf '{"MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","USER_UNIT":"%s","UNIT_RESULT":"%s","USER_INVOCATION_ID":"%s","__REALTIME_TIMESTAMP":"1793320246231580"}\n' "$1" "$2" "$3" >> "$FIX/journal.jsonl"; }
-jok() { printf '{"MESSAGE_ID":"39f53479d3a045ac8e11786248231fbf","USER_UNIT":"%s","__REALTIME_TIMESTAMP":"1793320246231580"}\n' "$1" >> "$FIX/journal.jsonl"; }
+jfail() { printf '{"MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","USER_UNIT":"%s","UNIT_RESULT":"%s","USER_INVOCATION_ID":"%s","__REALTIME_TIMESTAMP":"1936080946231580"}\n' "$1" "$2" "$3" >> "$FIX/journal.jsonl"; }
+jok() { printf '{"MESSAGE_ID":"39f53479d3a045ac8e11786248231fbf","USER_UNIT":"%s","__REALTIME_TIMESTAMP":"1936080946231580"}\n' "$1" >> "$FIX/journal.jsonl"; }
 echo "== scenario 8: first run only saves the journal cursor =="
 new_scenario eight
 jfail pingu-brief.service exit-code "$INV1"
@@ -344,7 +344,7 @@ echo "pingu-send: effort must be one of low, medium, high, xhigh, max" > "$FIX/l
 jfail pingu-brief.service exit-code "$INV1"
 printf '{"MESSAGE_ID":"d9b373ed55a64feb8242e02dbe79a49c","USER_UNIT":"other.service","UNIT_RESULT":"exit-code"}\n' >> "$FIX/journal.jsonl"
 out8b=$(run_hb)
-contains "routines: failure reported with the last log line" "$(wake_part "$out8b")" "- Routine pingu-brief failed (exit-code, last at Fri 30 Oct 00:30 UTC). Last log line: pingu-send: effort must be one of low, medium, high, xhigh, max. See journalctl --user -u pingu-brief.service."
+contains "routines: failure reported with the last log line" "$(wake_part "$out8b")" "- Routine pingu-brief failed (exit-code, last at Fri 09 May 08:15 UTC). Last log line: pingu-send: effort must be one of low, medium, high, xhigh, max. See journalctl --user -u pingu-brief.service."
 lacks "routines: units outside crew-* are ignored" "$out8b" "other"
 lacks "routines: not urgent" "$out8b" "urgent=1"
 out8c=$(run_hb)
@@ -355,7 +355,7 @@ jfail pingu-brief.service exit-code "$INV1"
 lacks "routines: held within 20 h" "$(run_hb)" "Routine"
 echo "failing $(( $(date +%s) - 72001 ))" > "$S/state/unit-pingu-brief"
 jfail pingu-brief.service timeout "$INV2"; jfail pingu-brief.service timeout "$INV2"
-contains "routines: repeated after 20 h with a count; no log line" "$(run_hb)" "- Routine pingu-brief failed (timeout, 2 times since the last check, last at Fri 30 Oct 00:30 UTC). Last log line: none."
+contains "routines: repeated after 20 h with a count; no log line" "$(run_hb)" "- Routine pingu-brief failed (timeout, 2 times since the last check, last at Fri 09 May 08:15 UTC). Last log line: none."
 
 echo "== scenario 8d: the next clean run is reported once; fail then pass in one check says so =="
 jok pingu-brief.service
@@ -363,10 +363,10 @@ out8d=$(run_hb)
 contains "routines: recovery reported" "$out8d" "- Routine pingu-brief ran cleanly again."
 jok pingu-brief.service
 lacks "routines: recovery not repeated" "$(run_hb)" "Routine"
-jfail pingu-prices.service signal "$INV1"; jok pingu-prices.service
+jfail pingu-host-watch.service signal "$INV1"; jok pingu-host-watch.service
 out8e=$(run_hb)
-contains "routines: fail then pass in one check" "$out8e" "Routine pingu-prices failed (signal, last at Fri 30 Oct 00:30 UTC). Last log line: pingu-send: effort must be one of low, medium, high, xhigh, max. It has run cleanly since."
-same "routines: fail then pass leaves the unit ok" "ok" "$(cat "$S/state/unit-pingu-prices")"
+contains "routines: fail then pass in one check" "$out8e" "Routine pingu-host-watch failed (signal, last at Fri 09 May 08:15 UTC). Last log line: pingu-send: effort must be one of low, medium, high, xhigh, max. It has run cleanly since."
+same "routines: fail then pass leaves the unit ok" "ok" "$(cat "$S/state/unit-pingu-host-watch")"
 
 echo "== scenario 8e: an unusable cursor is reported once and replaced =="
 echo garbage > "$S/state/.journal-cursor"
