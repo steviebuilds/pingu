@@ -377,4 +377,16 @@ describe('runner wiring', () => {
     assert.deepEqual(checkLines(messages), []);
     assert.equal(thread.preview, messages.find((m) => m.role === 'user').text.replace(/\s+/g, ' ').slice(0, 140));
   });
+
+  test('a held turn whose retry was empty keeps its reply when a later turn settles', async () => {
+    const created = await s.api('POST', '/api/threads', { bot: 'brief', text: 'BG_WAIT:300 BG_REPLY:all_done SAY:Held answer. END_SAY HOOK_FIX:EMPTY' });
+    const { messages } = await settled(s, created.body.id);
+    assert.deepEqual(assistantTexts(messages), ['Held answer.', 'all done']);
+  });
+
+  test('a retry whose stored text is empty never deletes the rejected reply', async () => {
+    const created = await s.api('POST', '/api/threads', { bot: 'brief', text: 'SAY:Draft answer for you. END_SAY HOOK_FIX:NEEDS_OWNER' });
+    const { messages } = await settled(s, created.body.id);
+    assert.ok(assistantTexts(messages).includes('Draft answer for you.'), JSON.stringify(assistantTexts(messages)));
+  });
 });
