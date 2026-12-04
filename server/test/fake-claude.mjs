@@ -47,6 +47,8 @@
 //   STEADY:<ms>         emit a real (non-wait) tool call and result every 50 ms for <ms>, then reply
 //   BG_FILE:<ms>        stay silent on stdout for <ms> while appending to a background task output file every 50 ms
 //                       (under $PINGU_TASKS_TMP/<project>/<session>/tasks/), then reply
+//   HOOK_FIX:<words_with_underscores>   a Stop hook rejects the reply: after it, emit the CLI's "Stop hook feedback" user event
+//                       (a reply-check one) and send <words> as a second reply, which is the result
 //   FAST_OK             with --settings fastMode true, report fast mode on and usage.speed fast
 //                       (otherwise fast mode is reported off: extra_usage_disabled, like today's accounts)
 //
@@ -226,7 +228,7 @@ if (!streamMode && loginDead) {
 const firstItems = streamMode ? await nextTurn(true) : [{ text: readFileSync(0, 'utf8') }];
 if (!firstItems) process.exit(0);
 const prompt = firstItems.map((i) => i.text).join('\n');
-log({ event: 'start', args, configDir: basename(configDir), prompt, start, cwd: process.cwd(), auth: authInfo, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, PINGU_BOT: process.env.PINGU_BOT, PINGU_DATA_DIR: process.env.PINGU_DATA_DIR, PINGU_ENGINE_DIR: process.env.PINGU_ENGINE_DIR, PATH: process.env.PATH, PINGU_THREAD_ID: process.env.PINGU_THREAD_ID, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS } });
+log({ event: 'start', args, configDir: basename(configDir), prompt, start, cwd: process.cwd(), auth: authInfo, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, PINGU_BOT: process.env.PINGU_BOT, PINGU_DATA_DIR: process.env.PINGU_DATA_DIR, PINGU_ENGINE_DIR: process.env.PINGU_ENGINE_DIR, PATH: process.env.PATH, PINGU_THREAD_ID: process.env.PINGU_THREAD_ID, PINGU_STATE_DIR: process.env.PINGU_STATE_DIR, PINGU_REPLY_CONTEXT: process.env.PINGU_REPLY_CONTEXT, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS } });
 
 if (opt('--model') === 'claude-haiku-5-5' && prompt.includes('Write a title for this conversation')) {
   if (prompt.includes('TITLE_FAIL')) {
@@ -446,7 +448,15 @@ async function runTurn(items, index) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply.slice(half) } }, ...top });
   out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: reply }] }, ...top });
   out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
-  result({ result: final ?? reply, total_cost_usd: 0.001 * (index + 1) }); // cumulative for the process, like the real CLI
+  const fixed = prompt.match(/HOOK_FIX:(\S+)/)?.[1].replace(/_/g, ' ');
+  if (fixed) {
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nreply-check: fix before this run ends (no-reply-mixed, utc-time):\n- fix it' }] }, parent_tool_use_id: null, isSynthetic: true });
+    out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, ...top });
+    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fixed } }, ...top });
+    out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: fixed }] }, ...top });
+    out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
+  }
+  result({ result: fixed ?? final ?? reply, total_cost_usd: 0.001 * (index + 1) }); // cumulative for the process, like the real CLI
   // BG_SUBAGENT_CHATTER: a running subagent speaks after the reply (the real CLI streams these with parent_tool_use_id set)
   if (bgWait !== undefined && prompt.includes('BG_SUBAGENT_CHATTER')) out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: 'subagent working' }] }, parent_tool_use_id: 't1' });
   if (bgWait !== undefined) {

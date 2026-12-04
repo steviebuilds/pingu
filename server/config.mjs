@@ -199,6 +199,7 @@ export function loadConfig(env = process.env) {
     quietReplyMs: Number(get('PINGU_QUIET_REPLY_MS', 600_000)),
     presenceTtlMs: Number(get('PINGU_PRESENCE_TTL_MS', 150_000)),
     presenceCheckMs: Number(get('PINGU_PRESENCE_CHECK_MS', 15_000)),
+    replyCheck: !/^(0|false|off|no)$/i.test(get('PINGU_REPLY_CHECK', '1')),
     generateTitles: !/^(0|false|off|no)$/i.test(get('PINGU_GENERATE_TITLES', '1')),
     titleModel: get('PINGU_TITLE_MODEL', 'claude-haiku-5-5'),
     titleTimeoutMs: Number(get('PINGU_TITLE_TIMEOUT_MS', 20_000)),
