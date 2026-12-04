@@ -43,6 +43,7 @@ enum WatchLink {
     static let count = "count"
     static let diag = "diag"
     static let sent = "sent"
+    static let bot = "bot"
 
     static func kind(of message: [String: Any]) -> Kind? {
         (message[kind] as? String).flatMap(Kind.init(rawValue:))

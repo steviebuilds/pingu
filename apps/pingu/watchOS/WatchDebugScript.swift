@@ -1,5 +1,6 @@
 #if DEBUG
 import SwiftUI
+import WatchKit
 
 enum WatchDebugScript {
     @MainActor
@@ -79,6 +80,16 @@ enum WatchDebugScript {
                     } else {
                         log("send: nothing recorded")
                     }
+                case "chat":
+                    switch parts.count > 1 ? parts[1] : "" {
+                    case "record": store.recordNewChat()
+                    case "stop": store.sendNewChat()
+                    case "cancel": store.cancelNewChat()
+                    case "reset": store.resetNewChat()
+                    case let name: if let flow = newChatFlow(name) { store.setNewChat(flow) } else { log("chat: no such step") }
+                    }
+                case "chatshots":
+                    renderNewChat(to: parts.count > 1 ? URL(fileURLWithPath: parts[1]) : nil)
                 case "mark":
                     break
                 default:
@@ -88,6 +99,57 @@ enum WatchDebugScript {
             }
             log("end")
         }
+    }
+
+    static func newChatFlow(_ name: String) -> NewChatFlow? {
+        var flow = NewChatFlow()
+        _ = flow.record()
+        flow.send(requestID: "debug")
+        let status: VoiceDelivery.Status
+        switch name {
+        case "sending": status = .sending
+        case "sent": status = .sent(threadID: "thr_debug")
+        case "sentnoid": status = .sent(threadID: nil)
+        case "queued": status = .waitingForPhone
+        case "retrying": status = .retrying("the server didn't take it")
+        case "failed": status = .failed("iPhone didn't take it for a week")
+        default: return nil
+        }
+        flow.update(status, requestID: "debug")
+        return flow
+    }
+
+    static let newChatScreens: [(String, NewChatScreen)] = [
+        ("idle", .idle(micJustAllowed: false)),
+        ("starting", .starting),
+        ("recording", .recording(elapsed: 7.4, levels: (0..<NewChatWaveform.bars).map { 0.25 + 0.6 * abs(sin(Double($0) * 0.7)) }, micLooksDead: false)),
+        ("recording-quiet", .recording(elapsed: 3.1, levels: Array(repeating: 0.02, count: 12), micLooksDead: true)),
+        ("recorded", .recorded(duration: 42)),
+        ("mic-failed", .micFailed("The microphone is off for Pingu. Turn it on in Settings.", canRetry: true)),
+        ("sending", .sending),
+        ("sent", .sent(threadID: "thr_debug")),
+        ("queued", .queued("Waiting for iPhone, will send")),
+        ("failed", .failed("the server didn't take it", willRetry: true)),
+        ("failed-final", .failed("iPhone didn't take it for a week", willRetry: false)),
+    ]
+
+    @MainActor
+    static func renderNewChat(to folder: URL?) {
+        let bounds = WKInterfaceDevice.current().screenBounds.size
+        let dir = folder ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("chatshots")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let size = "\(Int(bounds.width))x\(Int(bounds.height))"
+        for (name, screen) in newChatScreens {
+            let view = NewChatShot(screen: screen, size: bounds)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = WKInterfaceDevice.current().screenScale
+            guard let image = renderer.uiImage, let png = image.pngData() else {
+                log("chatshots: \(name) didn't render")
+                continue
+            }
+            try? png.write(to: dir.appendingPathComponent("newchat-\(size)-\(name).png"))
+        }
+        log("chatshots: \(newChatScreens.count) at \(size) in \(dir.path)")
     }
 
     static func log(_ line: String) {
@@ -100,6 +162,26 @@ enum WatchDebugScript {
         } else {
             try? Data(entry.utf8).write(to: url)
         }
+    }
+}
+struct NewChatShot: View {
+    let screen: NewChatScreen
+    let size: CGSize
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                PageTitle("New chat").font(.headline)
+                Spacer()
+                Text("10:09").font(.headline)
+            }
+            .padding(.horizontal, size.width * 0.1)
+            .frame(height: size.height * 0.16, alignment: .bottom)
+            NewChatContent(screen: screen, who: "🐧 Chief of Staff", phoneReachable: true)
+        }
+        .frame(width: size.width, height: size.height)
+        .background(.black)
+        .environment(\.colorScheme, .dark)
     }
 }
 #endif

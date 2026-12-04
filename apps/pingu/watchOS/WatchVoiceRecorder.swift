@@ -203,6 +203,8 @@ final class WatchVoiceRecorder: NSObject, AVAudioRecorderDelegate {
         }
     }
 
+    func recentLevels(_ count: Int) -> [Double] { Array(levels.suffix(count)) }
+
     /// Called by the recording view's timeline (four times a second, only when it is on screen).
     func sample() {
         let power: Float

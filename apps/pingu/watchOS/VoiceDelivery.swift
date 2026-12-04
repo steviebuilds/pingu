@@ -27,6 +27,7 @@ struct VoiceOutbox {
         var createdAt: Date
         var failedAt: Date?
         var refusals: Int?
+        var bot: String?
     }
 
     let root: URL
@@ -78,7 +79,7 @@ struct VoiceOutbox {
 final class VoiceDelivery {
     enum Status: Equatable {
         case sending
-        case sent
+        case sent(threadID: String?)
         case waitingForPhone
         case checking
         case unconfirmed
@@ -88,7 +89,7 @@ final class VoiceDelivery {
 
     let outbox: VoiceOutbox
     private let link: VoiceLink
-    var onStatus: ((Status) -> Void)?
+    var onStatus: ((Status, VoiceOutbox.Entry) -> Void)?
     var now: () -> Date = Date.init
     private var delivering: Set<String> = []
 
@@ -104,14 +105,15 @@ final class VoiceDelivery {
     }
 
     @discardableResult
-    func send(file: URL, threadID: String, duration: Double, levels: [Double], diag: String?) async -> String? {
-        let entry = VoiceOutbox.Entry(requestID: UUID().uuidString, threadID: threadID, durationSec: duration, levels: levels,
-                                      diag: diag, createdAt: now())
+    func send(file: URL, threadID: String, duration: Double, levels: [Double], diag: String?, bot: String? = nil,
+              requestID: String = UUID().uuidString) async -> String? {
+        let entry = VoiceOutbox.Entry(requestID: requestID, threadID: threadID, durationSec: duration, levels: levels,
+                                      diag: diag, createdAt: now(), bot: bot)
         do {
             try outbox.save(entry, moving: file)
         } catch {
             try? FileManager.default.removeItem(at: file)
-            onStatus?(.failed("the watch couldn't keep it"))
+            onStatus?(.failed("the watch couldn't keep it"), entry)
             return nil
         }
         await deliver(entry.requestID)
@@ -122,7 +124,7 @@ final class VoiceDelivery {
         for requestID in outbox.entries().map(\.requestID) {
             guard let entry = outbox.entry(requestID) else { continue }
             if now().timeIntervalSince(entry.createdAt) > Self.maxAge {
-                drop(entry.requestID, why: "iPhone didn't take it for a week")
+                drop(entry, why: "iPhone didn't take it for a week")
                 continue
             }
             if let failedAt = entry.failedAt, now().timeIntervalSince(failedAt) < Self.wait(refusals: entry.refusals ?? 0) { continue }
@@ -130,11 +132,11 @@ final class VoiceDelivery {
         }
     }
 
-    func handleResult(requestID: String, ok: Bool, error: String?) -> Bool {
-        guard outbox.entry(requestID) != nil else { return false }
+    func handleResult(requestID: String, ok: Bool, error: String?, threadID: String? = nil) -> Bool {
+        guard let entry = outbox.entry(requestID) else { return false }
         if ok {
             outbox.remove(requestID)
-            onStatus?(.sent)
+            onStatus?(.sent(threadID: Self.newThread(threadID, for: entry)), entry)
         } else {
             refused(requestID, why: error ?? "iPhone couldn't send it")
         }
@@ -143,6 +145,11 @@ final class VoiceDelivery {
 
     func isWaiting(_ requestID: String) -> Bool { outbox.entry(requestID) != nil }
 
+    private static func newThread(_ threadID: String?, for entry: VoiceOutbox.Entry) -> String? {
+        guard entry.bot != nil, let threadID, !threadID.isEmpty else { return nil }
+        return threadID
+    }
+
     private func deliver(_ id: String) async {
         guard !delivering.contains(id) else { return }
         guard let entry = outbox.entry(id) else { return }
@@ -150,38 +157,40 @@ final class VoiceDelivery {
         defer { delivering.remove(id) }
         guard link.isReachable else {
             backstop(entry)
-            onStatus?(.waitingForPhone)
+            onStatus?(.waitingForPhone, entry)
             return
         }
         guard let data = try? Data(contentsOf: outbox.audio(id)) else {
-            drop(id, why: "the recording couldn't be read")
+            drop(entry, why: "the recording couldn't be read")
             return
         }
-        onStatus?(.sending)
+        onStatus?(.sending, entry)
         let note = WatchVoiceNote(requestID: id, threadID: entry.threadID, data: data, durationSec: entry.durationSec,
-                                  levels: entry.levels, diag: entry.diag)
+                                  levels: entry.levels, diag: entry.diag, bot: entry.bot)
         do {
+            let reply: [String: Any]
             do {
-                try await sendPieces(note)
+                reply = try await sendPieces(note)
             } catch is VoiceNoReply where link.isReachable {
-                onStatus?(.checking)
-                try await sendPieces(note)
+                onStatus?(.checking, entry)
+                reply = try await sendPieces(note)
             }
             link.cancelTransfers(for: id)
             outbox.remove(id)
-            onStatus?(.sent)
+            onStatus?(.sent(threadID: Self.newThread(reply[WatchLink.threadID] as? String, for: entry)), entry)
         } catch let refusal as VoiceRefusal {
             refused(id, why: refusal.message)
         } catch {
             markFailed(id)
             backstop(entry)
-            onStatus?(link.isReachable ? .unconfirmed : .waitingForPhone)
+            onStatus?(link.isReachable ? .unconfirmed : .waitingForPhone, entry)
         }
     }
 
-    private func sendPieces(_ note: WatchVoiceNote) async throws {
+    private func sendPieces(_ note: WatchVoiceNote) async throws -> [String: Any] {
         for message in VoiceChunks.messages(for: note) {
-            if try await link.sendPiece(message)[WatchLink.sent] as? Bool == true { return }
+            let reply = try await link.sendPiece(message)
+            if reply[WatchLink.sent] as? Bool == true { return reply }
         }
         throw VoiceRefusal(message: "iPhone didn't confirm it")
     }
@@ -197,13 +206,13 @@ final class VoiceDelivery {
         current.refusals = (current.refusals ?? 0) + 1
         current.failedAt = now()
         outbox.update(current)
-        onStatus?(.retrying(why))
+        onStatus?(.retrying(why), current)
     }
 
-    private func drop(_ requestID: String, why: String) {
-        link.cancelTransfers(for: requestID)
-        outbox.remove(requestID)
-        onStatus?(.failed(why))
+    private func drop(_ entry: VoiceOutbox.Entry, why: String) {
+        link.cancelTransfers(for: entry.requestID)
+        outbox.remove(entry.requestID)
+        onStatus?(.failed(why), entry)
     }
 
     private func backstop(_ entry: VoiceOutbox.Entry) {
@@ -212,6 +221,7 @@ final class VoiceDelivery {
                                        WatchLink.threadID: entry.threadID, WatchLink.durationSec: entry.durationSec,
                                        WatchLink.levels: entry.levels]
         if let diag = entry.diag { metadata[WatchLink.diag] = diag }
+        if let bot = entry.bot { metadata[WatchLink.bot] = bot }
         link.transfer(outbox.audio(entry.requestID), metadata: metadata)
     }
 }

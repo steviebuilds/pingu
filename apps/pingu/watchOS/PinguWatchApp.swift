@@ -54,6 +54,7 @@ struct PinguWatchApp: App {
                 TabView(selection: $store.page) {
                     ChiefOfStaffView().tag(WatchPage.cos)
                     QuestionsPageView().tag(WatchPage.questions)
+                    NewChatPage().tag(WatchPage.newChat)
                 }
                 .tabViewStyle(.page)
                 .navigationDestination(for: String.self) { id in ThreadView(threadID: id) }

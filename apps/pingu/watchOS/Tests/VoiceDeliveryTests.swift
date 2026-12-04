@@ -21,6 +21,10 @@ struct VoiceDeliveryTests {
         await pieces(dir)
         await inbox(dir)
         await delivery(dir)
+        newThreadMetadata()
+        await newThreadInbox(dir)
+        await newThreadDelivery(dir)
+        newChatFlow()
         micCheck()
         voiceSetup()
 
@@ -133,37 +137,37 @@ struct VoiceDeliveryTests {
         let saved = Saved()
         let server = Counter()
         let note = sample(100)
-        let send: VoiceInbox.Post = { _ in await server.bump() }
+        let send: VoiceInbox.Post = { note in await server.bump() ? note.threadID : nil }
         let inbox = VoiceInbox(pieces: VoicePieces(root: dir()), recent: RecentVoiceRequests(),
                                saveRecent: { saved.value = $0 })
         let first = await inbox.post(note, using: send)
         let again = await inbox.post(note, using: send)
         var posts = await server.count
-        check("dedup: posts once", first && again && posts == 1)
+        check("dedup: posts once", first == "thr_test" && again == "thr_test" && posts == 1)
         check("dedup: the posted id is saved", saved.value.contains(note.requestID))
 
         let relaunched = VoiceInbox(pieces: VoicePieces(root: dir()), recent: saved.value, saveRecent: { _ in })
         let afterRelaunch = await relaunched.post(note, using: send)
         posts = await server.count
         let remembered = await relaunched.wasPosted(note.requestID)
-        check("dedup: still posts once after a relaunch", afterRelaunch && posts == 1 && remembered)
+        check("dedup: still posts once after a relaunch", afterRelaunch == "thr_test" && posts == 1 && remembered)
 
-        let down: VoiceInbox.Post = { _ in false }
+        let down: VoiceInbox.Post = { _ in nil }
         let other = sample(100)
         let refused = await inbox.post(other, using: down)
         let refusedRemembered = await inbox.wasPosted(other.requestID)
-        check("dedup: a refused note isn't remembered", !refused && !refusedRemembered)
+        check("dedup: a refused note isn't remembered", refused == nil && !refusedRemembered)
         let retried = await inbox.post(other, using: send)
         posts = await server.count
-        check("dedup: and posts on its next arrival", retried && posts == 2)
+        check("dedup: and posts on its next arrival", retried == "thr_test" && posts == 2)
 
         let entered = Gate()
         let release = Gate()
-        let slow: VoiceInbox.Post = { _ in
+        let slow: VoiceInbox.Post = { note in
             _ = await server.bump()
             await entered.open()
             await release.wait()
-            return true
+            return note.threadID
         }
         let third = sample(100)
         let one = Task { await inbox.post(third, using: slow) }
@@ -173,7 +177,7 @@ struct VoiceDeliveryTests {
         await release.open()
         let results = (await one.value, await two.value)
         posts = await server.count
-        check("dedup: two arrivals at once post once", results == (true, true) && posts == 3)
+        check("dedup: two arrivals at once post once", results == ("thr_test", "thr_test") && posts == 3)
     }
 
     static func delivery(_ dir: () -> URL) async {
@@ -182,14 +186,14 @@ struct VoiceDeliveryTests {
         do {
             let world = World(dir())
             var savedWhileSending: [Int] = []
-            world.delivery.onStatus = { status in
+            world.delivery.onStatus = { status, _ in
                 world.statuses.append(status)
                 if status == .sending { savedWhileSending.append(world.delivery.outbox.entries().count) }
             }
             let recording = world.recording(VoiceChunks.size + 1)
             let id = await world.delivery.send(file: recording.file, threadID: "thr_a", duration: 4.2, levels: [0.2, 0.6], diag: "{\"v\":1}")
             check("reachable: kept in the outbox while sending", savedWhileSending == [1])
-            check("reachable: statuses", world.statuses == [.sending, .sent])
+            check("reachable: statuses", world.statuses == [.sending, .sent(threadID: nil)])
             check("reachable: posted once with its audio and diag", world.phone.posted.count == 1 && world.phone.posted.first?.data == recording.data
                   && world.phone.posted.first?.requestID == id && world.phone.posted.first?.diag == "{\"v\":1}"
                   && world.phone.posted.first?.levels == [0.2, 0.6] && world.phone.posted.first?.durationSec == 4.2)
@@ -219,7 +223,7 @@ struct VoiceDeliveryTests {
             check("flush: posted once as pieces", world.phone.posted.count == 1 && world.phone.posted.first?.data == recording.data && world.link.piecesSent == 3)
             check("flush: transfer cancelled", world.link.transfers.isEmpty && world.link.cancelled == [id])
             check("flush: removed from the outbox", !world.delivery.isWaiting(id))
-            check("flush: statuses", world.statuses == [.waitingForPhone, .waitingForPhone, .sending, .sent])
+            check("flush: statuses", world.statuses == [.waitingForPhone, .waitingForPhone, .sending, .sent(threadID: nil)])
         }
 
         do {
@@ -231,7 +235,7 @@ struct VoiceDeliveryTests {
             check("transfer first: the phone posts the file", world.phone.posted.count == 1 && world.phone.posted.first?.requestID == id
                   && world.phone.posted.first?.diag == "d" && result?.ok == true)
             check("transfer first: its result is for the outbox", result.map { world.delivery.handleResult(requestID: $0.requestID, ok: $0.ok, error: $0.error) } == true)
-            check("transfer first: removed", world.delivery.outbox.entries().isEmpty && world.statuses.last == .sent)
+            check("transfer first: removed", world.delivery.outbox.entries().isEmpty && world.statuses.last == .sent(threadID: nil))
             world.link.isReachable = true
             await world.delivery.flush()
             check("transfer first: nothing sent again", world.link.piecesSent == 0 && world.phone.posted.count == 1)
@@ -287,7 +291,7 @@ struct VoiceDeliveryTests {
             world.delivery.now = { start.addingTimeInterval(VoiceDelivery.retryAfter + 1) }
             await world.delivery.flush()
             check("lost reply: one piece settles it", world.link.piecesSent == 3 && world.phone.posted.count == 1)
-            check("lost reply: cleared", !world.delivery.isWaiting(id) && world.link.transfers.isEmpty && world.statuses.last == .sent)
+            check("lost reply: cleared", !world.delivery.isWaiting(id) && world.link.transfers.isEmpty && world.statuses.last == .sent(threadID: nil))
         }
 
         do {
@@ -331,7 +335,7 @@ struct VoiceDeliveryTests {
             clock = clock.addingTimeInterval(VoiceDelivery.wait(refusals: 8))
             await world.delivery.flush()
             check("refusals: sent once the server takes it", world.phone.posted.count == 1 && !world.delivery.isWaiting(id)
-                  && world.statuses.last == .sent)
+                  && world.statuses.last == .sent(threadID: nil))
         }
 
         do {
@@ -349,7 +353,7 @@ struct VoiceDeliveryTests {
             let failed = world.statuses.contains { if case .failed = $0 { true } else { false } }
             check("settled mid-flush: the later note posted once, by its transfer", world.phone.posted.map(\.requestID) == [second, first]
                   && world.link.piecesSent == 1)
-            check("settled mid-flush: skipped, not dropped as unreadable", !failed && world.statuses.last == .sent
+            check("settled mid-flush: skipped, not dropped as unreadable", !failed && world.statuses.last == .sent(threadID: nil)
                   && !world.link.cancelled.contains(second) && !world.delivery.isWaiting(first) && !world.delivery.isWaiting(second))
         }
 
@@ -358,7 +362,7 @@ struct VoiceDeliveryTests {
             world.link.noReplyToPieces = [1]
             let recording = world.recording(VoiceChunks.size + 1)
             let id = await world.delivery.send(file: recording.file, threadID: "thr_slow", duration: 2, levels: [], diag: nil) ?? ""
-            check("no reply: checks again, then sent", world.statuses == [.sending, .checking, .sent])
+            check("no reply: checks again, then sent", world.statuses == [.sending, .checking, .sent(threadID: nil)])
             check("no reply: posted once, settled by one piece", world.phone.posted.count == 1 && world.link.piecesSent == 3)
             check("no reply: no transfer, outbox empty", world.link.transfers.isEmpty && !world.delivery.isWaiting(id))
         }
@@ -373,7 +377,7 @@ struct VoiceDeliveryTests {
             let result = await world.link.deliverTransfer()
             let forOutbox = result.map { world.delivery.handleResult(requestID: $0.requestID, ok: $0.ok, error: $0.error) } == true
             check("no reply twice: the transfer settles it, posted once", world.phone.posted.count == 1 && result?.ok == true
-                  && forOutbox && !world.delivery.isWaiting(id) && world.statuses.last == .sent)
+                  && forOutbox && !world.delivery.isWaiting(id) && world.statuses.last == .sent(threadID: nil))
         }
 
         do {
@@ -564,7 +568,7 @@ final class World {
         phone = FakePhone(root: root.appendingPathComponent("phone-pieces", isDirectory: true))
         link = FakeLink(phone: phone)
         delivery = VoiceDelivery(outbox: VoiceOutbox(root: root.appendingPathComponent("outbox", isDirectory: true)), link: link)
-        delivery.onStatus = { [weak self] in self?.statuses.append($0) }
+        delivery.onStatus = { [weak self] status, _ in self?.statuses.append(status) }
     }
 
     func recording(_ bytes: Int) -> (file: URL, data: Data) {
@@ -587,10 +591,10 @@ final class FakePhone {
         inbox = VoiceInbox(pieces: VoicePieces(root: root), recent: RecentVoiceRequests(), saveRecent: { _ in })
     }
 
-    func post(_ note: WatchVoiceNote) -> Bool {
-        guard serverUp else { return false }
+    func post(_ note: WatchVoiceNote) -> String? {
+        guard serverUp else { return nil }
         posted.append(note)
-        return true
+        return note.bot == nil ? note.threadID : "thr_new\(posted.count)"
     }
 
     func reply(to message: [String: Any]) async -> [String: Any] {
@@ -648,17 +652,17 @@ final class FakeLink: VoiceLink {
         if !cancelComesTooLate { transfers.removeAll { $0.metadata[WatchLink.requestID] as? String == requestID } }
     }
 
-    func deliverTransfer(for requestID: String? = nil) async -> (requestID: String, ok: Bool, error: String?)? {
+    func deliverTransfer(for requestID: String? = nil) async -> (requestID: String, ok: Bool, error: String?, threadID: String?)? {
         guard let at = transfers.firstIndex(where: { requestID == nil || $0.metadata[WatchLink.requestID] as? String == requestID }) else {
             return nil
         }
         let transfer = transfers.remove(at: at)
         let requestID = transfer.metadata[WatchLink.requestID] as? String ?? ""
-        var ok = false
+        var thread: String?
         if let note = VoiceChunks.note(from: transfer.metadata, data: try? Data(contentsOf: transfer.file)) {
-            ok = await phone.inbox.post(note) { note in await self.phone.post(note) }
+            thread = await phone.inbox.post(note) { note in await self.phone.post(note) }
         }
-        return (requestID, ok, ok ? nil : "the server didn't take it")
+        return (requestID, thread != nil, thread == nil ? "the server didn't take it" : nil, thread)
     }
 }
 

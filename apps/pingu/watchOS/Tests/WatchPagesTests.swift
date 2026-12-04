@@ -67,7 +67,7 @@ struct WatchPagesTests {
         }
 
         do {
-            check("c: two pages, Chief of Staff first", WatchPage.allCases == [.cos, .questions])
+            check("c: three pages, Chief of Staff first, New chat last", WatchPage.allCases == [.cos, .questions, .newChat])
             check("c: a question opens Questions", WatchPage.forNotification(questionID: "Q3") == .questions)
             check("c: anything else opens Chief of Staff, where every thread that needs the owner is",
                   WatchPage.forNotification(questionID: nil) == .cos)

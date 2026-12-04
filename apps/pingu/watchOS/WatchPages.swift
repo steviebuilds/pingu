@@ -4,6 +4,7 @@ enum WatchPage: String, Hashable, CaseIterable {
     case cos
     /// Every open question card.
     case questions
+    case newChat
 
     static let chiefOfStaff = "chief-of-staff"
 

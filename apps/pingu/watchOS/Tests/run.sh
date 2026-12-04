@@ -1,7 +1,7 @@
 #!/bin/bash
 # Compiles the watch app's pure logic with its tests and runs them: InboxLoad, the pages (WatchPages.swift on
 # WatchAPI.swift's shapes), then voice notes (the pieces and the phone's inbox in WatchShared/VoiceChunks.swift, the
-# watch's outbox in VoiceDelivery.swift, MicCheck and VoiceSetup). Needs only swiftc; not part of the watch app target.
+# watch's outbox in VoiceDelivery.swift, MicCheck, VoiceSetup, and the New chat page's NewChatFlow.swift). Needs only swiftc; not part of the watch app target.
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 out="$(mktemp -d)"
@@ -13,5 +13,5 @@ swiftc -parse-as-library "$here/../../WatchShared/WatchAPI.swift" "$here/../Watc
 "$out/watch-pages-tests"
 swiftc -parse-as-library "$here/../../WatchShared/WatchAPI.swift" "$here/../../WatchShared/WatchLink.swift" \
     "$here/../../WatchShared/VoiceChunks.swift" "$here/../VoiceDelivery.swift" "$here/../MicCheck.swift" "$here/../VoiceSetup.swift" \
-    "$here/VoiceDeliveryTests.swift" -o "$out/voice-delivery-tests"
+    "$here/../NewChatFlow.swift" "$here/VoiceDeliveryTests.swift" "$here/NewChatTests.swift" -o "$out/voice-delivery-tests"
 "$out/voice-delivery-tests"

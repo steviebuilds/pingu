@@ -7,6 +7,7 @@ struct WatchVoiceNote: Sendable, Equatable {
     var durationSec: Double
     var levels: [Double]
     var diag: String?
+    var bot: String? = nil
 }
 
 enum VoiceChunks {
@@ -28,6 +29,7 @@ enum VoiceChunks {
             var message: [String: Any] = [WatchLink.kind: WatchLink.Kind.voiceChunk.rawValue, WatchLink.requestID: note.requestID,
                                           WatchLink.threadID: note.threadID, WatchLink.index: index,
                                           WatchLink.count: parts.count, WatchLink.data: data]
+            if let bot = note.bot { message[WatchLink.bot] = bot }
             if index == 0 {
                 message[WatchLink.durationSec] = note.durationSec
                 message[WatchLink.levels] = note.levels
@@ -44,6 +46,7 @@ enum VoiceChunks {
         var count: Int
         var data: Data
         var info: Info?
+        var bot: String?
     }
 
     struct Info: Codable, Sendable, Equatable {
@@ -51,27 +54,35 @@ enum VoiceChunks {
         var durationSec: Double
         var levels: [Double]
         var diag: String?
+        var bot: String?
+    }
+
+    static func target(_ metadata: [String: Any]) -> (threadID: String, bot: String?)? {
+        let threadID = metadata[WatchLink.threadID] as? String ?? ""
+        let bot = metadata[WatchLink.bot] as? String
+        if let bot { return isSafeID(bot) && threadID.isEmpty ? (threadID, bot) : nil }
+        return threadID.isEmpty ? nil : (threadID, nil)
     }
 
     static func piece(from message: [String: Any]) -> Piece? {
         guard let requestID = message[WatchLink.requestID] as? String, isSafeID(requestID),
-              let threadID = message[WatchLink.threadID] as? String, !threadID.isEmpty,
+              let target = target(message),
               let index = (message[WatchLink.index] as? NSNumber)?.intValue, let count = (message[WatchLink.count] as? NSNumber)?.intValue,
               (1...maxCount).contains(count), (0..<count).contains(index),
               let data = message[WatchLink.data] as? Data, data.count <= size else { return nil }
-        let info = index == 0 ? Info(threadID: threadID, durationSec: (message[WatchLink.durationSec] as? NSNumber)?.doubleValue ?? 0,
+        let info = index == 0 ? Info(threadID: target.threadID, durationSec: (message[WatchLink.durationSec] as? NSNumber)?.doubleValue ?? 0,
                                      levels: (message[WatchLink.levels] as? [NSNumber])?.map(\.doubleValue) ?? [],
-                                     diag: message[WatchLink.diag] as? String) : nil
-        return Piece(requestID: requestID, threadID: threadID, index: index, count: count, data: data, info: info)
+                                     diag: message[WatchLink.diag] as? String, bot: target.bot) : nil
+        return Piece(requestID: requestID, threadID: target.threadID, index: index, count: count, data: data, info: info, bot: target.bot)
     }
 
     static func note(from metadata: [String: Any], data: Data?) -> WatchVoiceNote? {
-        guard let threadID = metadata[WatchLink.threadID] as? String, !threadID.isEmpty, let data, !data.isEmpty else { return nil }
+        guard let target = target(metadata), let data, !data.isEmpty else { return nil }
         let requestID = (metadata[WatchLink.requestID] as? String).flatMap { isSafeID($0) ? $0 : nil } ?? UUID().uuidString
-        return WatchVoiceNote(requestID: requestID, threadID: threadID, data: data,
+        return WatchVoiceNote(requestID: requestID, threadID: target.threadID, data: data,
                               durationSec: (metadata[WatchLink.durationSec] as? NSNumber)?.doubleValue ?? 0,
                               levels: (metadata[WatchLink.levels] as? [NSNumber])?.map(\.doubleValue) ?? [],
-                              diag: metadata[WatchLink.diag] as? String)
+                              diag: metadata[WatchLink.diag] as? String, bot: target.bot)
     }
 
     static func isSafeID(_ id: String) -> Bool {
@@ -105,7 +116,7 @@ struct VoicePieces {
         for part in parts { data.append(try Data(contentsOf: part)) }
         try? files.removeItem(at: folder)
         return .complete(WatchVoiceNote(requestID: piece.requestID, threadID: info.threadID, data: data,
-                                        durationSec: info.durationSec, levels: info.levels, diag: info.diag))
+                                        durationSec: info.durationSec, levels: info.levels, diag: info.diag, bot: info.bot))
     }
 
     func sweep(now: Date = Date()) {
@@ -122,6 +133,7 @@ struct RecentVoiceRequests: Codable, Equatable {
     struct Entry: Codable, Equatable {
         var id: String
         var at: Date
+        var threadID: String?
     }
 
     var entries: [Entry] = []
@@ -130,20 +142,22 @@ struct RecentVoiceRequests: Codable, Equatable {
 
     func contains(_ id: String) -> Bool { entries.contains { $0.id == id } }
 
-    mutating func insert(_ id: String, now: Date = Date()) {
+    func threadID(for id: String) -> String? { entries.last { $0.id == id }?.threadID }
+
+    mutating func insert(_ id: String, threadID: String? = nil, now: Date = Date()) {
         entries.removeAll { $0.id == id || now.timeIntervalSince($0.at) > Self.keepFor }
-        entries.append(Entry(id: id, at: now))
+        entries.append(Entry(id: id, at: now, threadID: threadID))
         if entries.count > Self.keep { entries.removeFirst(entries.count - Self.keep) }
     }
 }
 
 actor VoiceInbox {
-    typealias Post = @Sendable (WatchVoiceNote) async -> Bool
+    typealias Post = @Sendable (WatchVoiceNote) async -> String?
 
     private let pieces: VoicePieces
     private var recent: RecentVoiceRequests
     private let saveRecent: @Sendable (RecentVoiceRequests) -> Void
-    private var posting: [String: Task<Bool, Never>] = [:]
+    private var posting: [String: Task<String?, Never>] = [:]
 
     init(pieces: VoicePieces, recent: RecentVoiceRequests, saveRecent: @escaping @Sendable (RecentVoiceRequests) -> Void) {
         self.pieces = pieces
@@ -153,30 +167,38 @@ actor VoiceInbox {
 
     func wasPosted(_ requestID: String) -> Bool { recent.contains(requestID) }
 
+    func postedThread(_ requestID: String, threadID: String) -> String? {
+        recent.contains(requestID) ? recent.threadID(for: requestID) ?? threadID : nil
+    }
+
     func add(_ piece: VoiceChunks.Piece, now: Date = Date()) throws -> VoicePieces.Outcome {
         if piece.index == 0 { pieces.sweep(now: now) }
         return try pieces.add(piece, now: now)
     }
 
-    func post(_ note: WatchVoiceNote, using send: @escaping Post) async -> Bool {
-        if recent.contains(note.requestID) { return true }
+    func post(_ note: WatchVoiceNote, using send: @escaping Post) async -> String? {
+        if let thread = postedThread(note.requestID, threadID: note.threadID) { return thread }
         if let running = posting[note.requestID] { return await running.value }
         let task = Task { await send(note) }
         posting[note.requestID] = task
-        let sent = await task.value
+        let thread = await task.value
         posting[note.requestID] = nil
-        if sent {
-            recent.insert(note.requestID)
+        if let thread {
+            recent.insert(note.requestID, threadID: note.bot == nil ? nil : thread)
             saveRecent(recent)
         }
-        return sent
+        return thread
     }
 }
 
 enum VoiceRelay {
+    static func sent(_ threadID: String, newThread: Bool) -> [String: Any] {
+        newThread && !threadID.isEmpty ? [WatchLink.ok: true, WatchLink.sent: true, WatchLink.threadID: threadID] : [WatchLink.ok: true, WatchLink.sent: true]
+    }
+
     static func reply(to message: [String: Any], inbox: VoiceInbox, send: @escaping VoiceInbox.Post) async -> [String: Any] {
         guard let piece = VoiceChunks.piece(from: message) else { return WatchLink.failure("iPhone couldn't read it") }
-        if await inbox.wasPosted(piece.requestID) { return [WatchLink.ok: true, WatchLink.sent: true] }
+        if let thread = await inbox.postedThread(piece.requestID, threadID: piece.threadID) { return sent(thread, newThread: piece.bot != nil) }
         let outcome: VoicePieces.Outcome
         do {
             outcome = try await inbox.add(piece)
@@ -184,6 +206,7 @@ enum VoiceRelay {
             return WatchLink.failure("iPhone couldn't keep it")
         }
         guard case .complete(let note) = outcome else { return [WatchLink.ok: true] }
-        return await inbox.post(note, using: send) ? [WatchLink.ok: true, WatchLink.sent: true] : WatchLink.failure("the server didn't take it")
+        guard let thread = await inbox.post(note, using: send) else { return WatchLink.failure("the server didn't take it") }
+        return sent(thread, newThread: note.bot != nil)
     }
 }

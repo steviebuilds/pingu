@@ -58,6 +58,7 @@ final class WatchStore {
     /// A question card the open thread scrolls to (set when a question notification opens the thread).
     var scrollTarget: String?
     let voice = WatchVoiceRecorder()
+    private(set) var newChat = NewChatFlow()
 
     @ObservationIgnored private let link: PhoneLink
     @ObservationIgnored private let delivery: VoiceDelivery
@@ -87,7 +88,7 @@ final class WatchStore {
 
     func activate() {
         link.store = self
-        delivery.onStatus = { [weak self] status in self?.show(status) }
+        delivery.onStatus = { [weak self] status, entry in self?.show(status, for: entry) }
         link.activate()
     }
 
@@ -258,6 +259,46 @@ final class WatchStore {
         awake { [delivery] in await delivery.send(file: file, threadID: threadID, duration: duration, levels: levels, diag: diag) }
     }
 
+
+    func recordNewChat() {
+        guard newChat.record() else { return }
+        Task { await voice.start() }
+    }
+
+    func cancelNewChat() {
+        voice.discard()
+        newChat.cancel()
+    }
+
+    func sendNewChat() {
+        guard let note = voice.finish() else {
+            newChat.nothingRecorded()
+            return
+        }
+        let requestID = UUID().uuidString
+        newChat.send(requestID: requestID)
+        awake { [delivery] in
+            await delivery.send(file: note.file, threadID: "", duration: note.duration, levels: note.levels, diag: note.diag,
+                                bot: WatchPage.chiefOfStaff, requestID: requestID)
+        }
+    }
+
+    func newChatRecorderIdle() {
+        if newChat.stage == .recording { newChat.cancel() }
+    }
+
+    func resetNewChat() { newChat.reset() }
+
+    func openNewChat() {
+        guard let threadID = newChat.threadID else { return }
+        newChat.reset()
+        path = [threadID]
+    }
+
+    #if DEBUG
+    func setNewChat(_ flow: NewChatFlow) { newChat = flow }
+    #endif
+
     func flushVoiceOutbox() {
         guard link.isActivated else { return }
         awake { [delivery] in await delivery.flush() }
@@ -278,7 +319,13 @@ final class WatchStore {
         }
     }
 
-    private func show(_ status: VoiceDelivery.Status) {
+    private func show(_ status: VoiceDelivery.Status, for entry: VoiceOutbox.Entry) {
+        if entry.bot != nil {
+            if case .waitingForPhone = status { phoneReachable = link.isReachable }
+            newChat.update(status, requestID: entry.requestID)
+            if case .sent = status { Task { await fetchSummary() } }
+            return
+        }
         switch status {
         case .sending: notice = "Sending voice note…"
         case .sent: notice = "Voice note sent"
@@ -373,7 +420,8 @@ final class WatchStore {
     fileprivate func received(result: [String: Any]) {
         guard let requestID = result[WatchLink.requestID] as? String else { return }
         let ok = result[WatchLink.ok] as? Bool == true
-        if delivery.handleResult(requestID: requestID, ok: ok, error: result[WatchLink.error] as? String) { return }
+        if delivery.handleResult(requestID: requestID, ok: ok, error: result[WatchLink.error] as? String,
+                                 threadID: result[WatchLink.threadID] as? String) { return }
         guard let key = pending.removeValue(forKey: requestID) else { return }
         let action = pendingActions.removeValue(forKey: requestID)
         let error = result[WatchLink.error] as? String ?? "Didn't go through"

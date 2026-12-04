@@ -65,8 +65,10 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
                 return await VoiceRelay.reply(to: message, inbox: Self.voiceInbox) { await Self.postVoice($0) }
             case .voice:
                 guard let note = VoiceChunks.note(from: message, data: message[WatchLink.data] as? Data) else { return WatchLink.failure("No voice note") }
-                let sent = await Self.voiceInbox.post(note) { await Self.postVoice($0) }
-                return sent ? [WatchLink.ok: true] : WatchLink.failure("Couldn't send the voice note")
+                guard let thread = await Self.voiceInbox.post(note, using: { await Self.postVoice($0) }) else {
+                    return WatchLink.failure("Couldn't send the voice note")
+                }
+                return VoiceRelay.sent(thread, newThread: note.bot != nil)
             case .result:
                 return WatchLink.failure("Not a request")
             }
@@ -194,12 +196,19 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
         let data = try? Data(contentsOf: file.fileURL)
         Task {
             let task = await BackgroundWork.begin("Pingu watch voice note")
-            var ok = false
+            var thread: String?
+            var newThread = false
             if let note = VoiceChunks.note(from: metadata.value, data: data) {
-                ok = await Self.voiceInbox.post(note) { await Self.postVoice($0) }
+                newThread = note.bot != nil
+                thread = await Self.voiceInbox.post(note) { await Self.postVoice($0) }
             }
-            var result: [String: Any] = [WatchLink.kind: WatchLink.Kind.result.rawValue, WatchLink.requestID: requestID, WatchLink.ok: ok]
-            if !ok { result[WatchLink.error] = "the server didn't take it" }
+            var result: [String: Any] = [WatchLink.kind: WatchLink.Kind.result.rawValue, WatchLink.requestID: requestID]
+            if let thread {
+                result.merge(VoiceRelay.sent(thread, newThread: newThread)) { _, new in new }
+            } else {
+                result[WatchLink.ok] = false
+                result[WatchLink.error] = "the server didn't take it"
+            }
             session.transferUserInfo(result)
             await BackgroundWork.end(task)
         }
@@ -215,16 +224,26 @@ final class WatchRelay: NSObject, WCSessionDelegate, @unchecked Sendable {
             if let data = try? JSONEncoder().encode(recent) { UserDefaults.standard.set(data, forKey: sentVoiceKey) }
         })
 
-    /// The composer's own send path (`AppStore.send` with a voice attachment), the same as a note recorded on the phone.
-    private static func postVoice(_ note: WatchVoiceNote) async -> Bool {
+    private static func postVoice(_ note: WatchVoiceNote) async -> String? {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("watch-voice-\(UUID().uuidString).m4a")
-        guard (try? note.data.write(to: file)) != nil else { return false }
+        guard (try? note.data.write(to: file)) != nil else { return nil }
         let voice = VoicePayload(durationSec: note.durationSec, levels: Array(note.levels.prefix(120)), diag: note.diag)
         let attachment = PendingAttachment(name: "voice-note.m4a", mime: "audio/mp4", data: note.data, voice: voice, localFile: file)
-        let sent = await AppStore.shared.send(text: "", attachments: [attachment], to: note.threadID)
-        if !sent { try? FileManager.default.removeItem(at: file) }
-        return sent
+        let thread: String?
+        if let bot = note.bot {
+            thread = await AppStore.shared.createThread(bot: bot, text: "", model: nil, effort: nil, attachments: [attachment], select: false)?.id
+        } else {
+            thread = await AppStore.shared.send(text: "", attachments: [attachment], to: note.threadID) ? note.threadID : nil
+        }
+        if thread == nil { try? FileManager.default.removeItem(at: file) }
+        return thread
     }
+
+    #if DEBUG
+    static func debugRequest(_ message: [String: Any]) async -> [String: Any] {
+        await shared.handle(message)
+    }
+    #endif
 }
 
 /// Notification buttons on a question push (the iPhone's own, or the watch's mirrored ones when iOS hands them to the

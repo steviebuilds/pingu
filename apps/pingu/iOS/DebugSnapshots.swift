@@ -89,6 +89,9 @@ enum DebugSnapshots {
         } else if action == "pulse" {
             await samplePulse()
             return
+        } else if action.hasPrefix("watchnote=") {
+            await watchNote(String(action.dropFirst("watchnote=".count)))
+            return
         } else if action == "camera" || action.hasPrefix("camera=") {
             await cameraCheck(addTo: String(action.dropFirst("camera=".count)), store: store)
         } else {
@@ -98,6 +101,18 @@ enum DebugSnapshots {
         // The outcome once SwiftUI has had a moment to push or present.
         try? await Task.sleep(for: .milliseconds(800))
         logState("after \(action)", store: store)
+    }
+
+    private static func watchNote(_ requestID: String) async {
+        let note = WatchVoiceNote(requestID: requestID, threadID: "", data: Data(repeating: 7, count: VoiceChunks.size + 1_000),
+                                  durationSec: 3, levels: [0.2, 0.7, 0.4], diag: nil, bot: PinguDefaults.chiefOfStaff)
+        for (index, message) in VoiceChunks.messages(for: note).enumerated() {
+            let reply = await WatchRelay.debugRequest(message)
+            DebugLog.note("watchnote", ["requestID": requestID, "piece": index, "ok": reply[WatchLink.ok] as? Bool ?? false,
+                                        "sent": reply[WatchLink.sent] as? Bool ?? false, "threadId": reply[WatchLink.threadID] as? String ?? "",
+                                        "error": reply[WatchLink.error] as? String ?? ""])
+            if reply[WatchLink.sent] as? Bool == true || reply[WatchLink.ok] as? Bool != true { break }
+        }
     }
 
     private static func run(_ action: String, store: AppStore) {
