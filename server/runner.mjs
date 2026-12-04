@@ -236,7 +236,8 @@ export function runPaths({ dataDir, engineDir = ENGINE_DIR }, basePath = process
   };
 }
 
-const replyCheckCommand = ({ engineDir = ENGINE_DIR }) => `'${join(engineDir, 'bin', 'pingu-reply-check').replace(/'/g, `'\\''`)}'`;
+const shellQuote = (value) => `'${String(value).replace(/'/g, `'\\''`)}'`;
+const replyCheckCommand = ({ engineDir = ENGINE_DIR }) => `${shellQuote(process.execPath)} ${shellQuote(join(engineDir, 'bin', 'pingu-reply-check'))}`;
 
 export class Runner {
   constructor({ config, store, bus, loadBots }) {
@@ -1355,11 +1356,12 @@ export class Runner {
         else this.bus.emit('message.completed', this.store.updateMessage(messageId, { text }));
       },
       onActivity: (tool, summary) => stream.activityIds.push(this.activity(threadId, summary, { tool }).id),
-      onReplyRejected: (messageId, feedback) => {
-        if (messageId && this.store.deleteMessage(messageId)) this.bus.emit('message.deleted', { threadId, id: messageId });
-        stream.assistantIds = stream.assistantIds.filter((id) => id !== messageId);
+      onReplyRejected: (messageId, feedback, text) => {
+        if (messageId && text) stream.rejected = { id: messageId, text };
         const rules = rulesInFeedback(feedback);
-        stream.activityIds.push(this.activity(threadId, `Reply check: asked the bot to fix ${rules.length ? rules.join(', ') : 'its reply'}`, { replyCheck: rules }).id);
+        const note = this.activity(threadId, `Reply check: asked the bot to fix ${rules.length ? rules.join(', ') : 'its reply'}`, { replyCheck: rules });
+        stream.activityIds.push(note.id);
+        stream.replyCheckNotes.push(note.id);
       },
       onRateLimit: (info) => {
         try {
@@ -1390,12 +1392,21 @@ export class Runner {
   // `held`: an earlier turn of this run held a reply (bg-wait) that goes out as the child's report, so a NO_REPLY keeps the thread.
   finish(threadId, stream, result, meta, { more = false, consumed = [], held = false } = {}) {
     const idle = more ? 'running' : 'idle';
-    const raw = String(result.result || stream.last?.text || '').trim();
+    let raw = String(result.result || stream.last?.text || '').trim();
+    if (!raw && stream.rejected) {
+      raw = stream.rejected.text;
+      stream.last = { ...stream.rejected };
+      stream.rejected = null;
+    }
     const reply = processReply(raw, this.config);
     const thread = this.store.getThread(threadId);
-    if (this.config.replyCheck !== false && !thread.readOnly) {
-      const left = checkReply(raw, this.replyContext(thread));
-      if (left.length) log(`reply-check: ${threadId} still has ${[...new Set(left.map((p) => p.rule))].join(', ')}`);
+    try {
+      if (this.config.replyCheck !== false && !thread.readOnly) {
+        const left = checkReply(raw, this.replyContext(thread));
+        if (left.length) log(`reply-check: ${threadId} still has ${[...new Set(left.map((p) => p.rule))].join(', ')}`);
+      }
+    } catch (error) {
+      log(`reply-check: ${threadId} not checked: ${error.message}`);
     }
     const child = isChildThread(thread) || thread.ephemeral;
     const scripted = consumed.some((m) => ['heartbeat', 'schedule'].includes(m.meta?.source) && !m.meta.quiet);
@@ -1451,6 +1462,7 @@ export class Runner {
       this.activity(threadId, `Flagged for ${this.ownerName()} ${by} (the bot replied NO_REPLY)`, { flaggedBy: reply.flaggedBy });
     }
     if (message) this.bus.emit('message.completed', message);
+    this.dropRejected(threadId, stream, reply.noReply);
     // Older cards of a question that was answered and is asked again are open again.
     this.emitQuestionMessages(threadId, reopened, message?.id);
     const keepFlag = !child && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
@@ -1460,6 +1472,25 @@ export class Runner {
     const noReply = reply.noReply && !alarm;
     // `quiet`: nothing from this turn may push (the thread may still be flagged by an earlier push, which isn't news).
     return { ok: !reply.text.startsWith('FAILED:'), reply: reply.noReply && alarm ? '' : reply.text, raw: reply.raw ?? raw, noReply, finished: true, ...(quietOnly && !reply.needsYou ? { quiet: true } : {}) };
+  }
+
+  dropRejected(threadId, stream, noReply) {
+    const rejected = stream.rejected;
+    const notes = noReply ? stream.replyCheckNotes.splice(0) : [];
+    stream.rejected = null;
+    try {
+      let removed = 0;
+      for (const id of [rejected?.id, ...notes]) if (id && this.store.deleteMessage(id)) {
+        this.bus.emit('message.deleted', { threadId, id });
+        removed++;
+      }
+      if (removed) {
+        this.store.restorePreview(threadId);
+        this.emitThread(threadId);
+      }
+    } catch (error) {
+      log(`reply-check: ${threadId} kept the first reply: ${error.message}`);
+    }
   }
 
   // The bot's reaction from a REACT line, on the newest message the turn answered (the fallback: the newest message anyone
