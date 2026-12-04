@@ -123,14 +123,20 @@ struct NewChatContent: View {
                                 detail: threadID == nil ? "It's on your iPhone and Mac" : nil)
                         if threadID != nil {
                             Button("Open chat", action: actions.open).buttonStyle(.borderedProminent).tint(.brand)
+                            Button(action: actions.again) {
+                                Label("New chat", systemImage: "mic.fill").font(.footnote)
+                            }
+                            .buttonStyle(.plain)
+                            .foregroundStyle(Color.brand)
+                        } else {
+                            againButton
                         }
-                        againButton
                     case .queued(let message):
                         outcome("iphone.slash", .orange, title: "Waiting for iPhone", detail: message)
                         againButton
                     case .failed(let why, let willRetry):
                         outcome("exclamationmark.triangle.fill", .red, title: "Couldn't start the chat",
-                                detail: willRetry ? "\(why). Will try again." : why)
+                                detail: willRetry ? "\(Self.sentence(why)). Will try again." : Self.sentence(why))
                         againButton
                     }
                 }
@@ -217,12 +223,16 @@ struct NewChatContent: View {
 
     private func outcome(_ symbol: String, _ color: Color, title: String, detail: String?) -> some View {
         VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 34)).foregroundStyle(color)
+            Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(color)
             Text(title).font(.headline)
             if let detail {
                 Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
+    }
+
+    private static func sentence(_ text: String) -> String {
+        text.hasPrefix("iPhone") ? text : text.prefix(1).uppercased() + text.dropFirst()
     }
 
     private var cancelButton: some View {

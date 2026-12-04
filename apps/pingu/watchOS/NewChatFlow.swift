@@ -42,8 +42,8 @@ struct NewChatFlow: Equatable {
         switch status {
         case .sending, .checking: stage = .sending
         case .sent(let threadID): stage = .sent(threadID: threadID)
-        case .waitingForPhone: stage = .queued("Waiting for iPhone, will send")
-        case .unconfirmed: stage = .queued("No answer from iPhone yet, will check again")
+        case .waitingForPhone: stage = .queued("Will send when it's nearby")
+        case .unconfirmed: stage = .queued("No answer yet, will check again")
         case .retrying(let why): stage = .failed(why, willRetry: true)
         case .failed(let why): stage = .failed(why, willRetry: false)
         }

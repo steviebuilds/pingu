@@ -147,7 +147,7 @@ extension VoiceDeliveryTests {
         check("flow: stop sends", flow.stage == .sending && flow.requestID == "r1")
         check("flow: another note's status is ignored", !flow.update(.failed("x"), requestID: "r2") && flow.stage == .sending)
         flow.update(.waitingForPhone, requestID: "r1")
-        check("flow: queued while the iPhone is away", flow.stage == .queued("Waiting for iPhone, will send"))
+        check("flow: queued while the iPhone is away", flow.stage == .queued("Will send when it's nearby"))
         flow.update(.unconfirmed, requestID: "r1")
         check("flow: no answer yet is still queued", { if case .queued = flow.stage { true } else { false } }())
         flow.update(.checking, requestID: "r1")
