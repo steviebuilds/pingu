@@ -81,6 +81,33 @@ describe('voice notes', () => {
     });
   });
 
+  test('a chief-of-staff thread created from only a voice note is the owner\'s: source steve, the voice note on the first message, and a run that ends idle with a reply', async () => {
+    await withServer({}, async (s) => {
+      const statuses = [];
+      s.pingu.bus.on('thread.updated', (t) => statuses.push([t.id, t.status]));
+      const levels = [0.2, 0.8, 0.4];
+      const created = await s.api('POST', '/api/threads', { bot: 'chief-of-staff', text: '', attachments: [note('TEXT:what_is_on_today DUR:8', { durationSec: 8, levels })] });
+      assert.equal(created.status, 201);
+      const id = created.body.id;
+      assert.equal(created.body.bot, 'chief-of-staff');
+      assert.equal(created.body.source, 'steve');
+
+      const { thread, messages } = await settled(s, id);
+      const first = messages.find((m) => m.role === 'user');
+      assert.equal(first.text, '');
+      assert.equal(first.meta.source, 'steve');
+      assert.equal(first.meta.attachments.length, 1);
+      assert.deepEqual(voiceOf(first), { durationSec: 8, levels, status: 'done', transcript: 'what is on today' });
+
+      assert.equal(thread.source, 'steve');
+      assert.equal(thread.status, 'idle');
+      assert.ok(statuses.some(([threadId, status]) => threadId === id && status === 'running'), 'the thread went running');
+      assert.equal(starts(s).length, 1);
+      assert.match(starts(s)[0].prompt, /^\[Voice note, 0:08\] what is on today\n- \S+ \(audio\/mp4\)/);
+      assert.equal(messages.filter((m) => m.role === 'assistant').at(-1).text, 'Hello world');
+    });
+  });
+
   test('typed text and a voice note are both kept, typed text first', async () => {
     await withServer({}, async (s) => {
       const created = await s.api('POST', '/api/threads', { bot: 'brief', text: 'SAY:ok END_SAY', attachments: [note('TEXT:and_the_second_part DUR:5', { durationSec: 5 })] });
