@@ -49,7 +49,7 @@
 //                       (under $PINGU_TASKS_TMP/<project>/<session>/tasks/), then reply
 //   HOOK_FIX:<words_with_underscores>   a Stop hook rejects the reply: after it, emit the CLI's "Stop hook feedback" user event
 //                       (a reply-check one) and send <words> as a second reply, which is the result
-//                       (NO_REPLY stays literal; ERROR ends the turn with an error result; EMPTY with an empty result and no second reply)
+//                       (NO_REPLY and NEEDS_OWNER stay literal; ERROR ends the turn with an error result; EMPTY with an empty result and no second reply)
 //   FAST_OK             with --settings fastMode true, report fast mode on and usage.speed fast
 //                       (otherwise fast mode is reported off: extra_usage_disabled, like today's accounts)
 //
@@ -451,7 +451,7 @@ async function runTurn(items, index) {
   out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
   const hookWord = prompt.match(/HOOK_FIX:(\S+)/)?.[1];
   const hookEnd = hookWord === 'ERROR' || hookWord === 'EMPTY' ? hookWord : undefined;
-  const fixed = hookWord === undefined || hookEnd ? undefined : hookWord === 'NO_REPLY' ? hookWord : hookWord.replace(/_/g, ' ');
+  const fixed = hookWord === undefined || hookEnd ? undefined : ['NO_REPLY', 'NEEDS_OWNER'].includes(hookWord) ? hookWord : hookWord.replace(/_/g, ' ');
   if (hookWord) {
     out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nreply-check: fix before this run ends (no-reply-mixed, utc-time):\n- fix it' }] }, parent_tool_use_id: null, isSynthetic: true });
     if (fixed) {

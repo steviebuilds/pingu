@@ -211,7 +211,7 @@ export class StreamTranslator {
     this.last = null; // { id, text } for the latest assistant text with no tool use after it
     this.activityIds = []; // ids of the activity messages this turn produced (see resetTurn)
     this.assistantIds = []; // ids of the assistant messages this turn opened, in-between text included
-    this.rejected = null;
+    this.rejected = [];
     this.replyCheckNotes = [];
     this.rateLimit = null; // rate_limit_info when the CLI reports a rejection
     this.synthetic = ''; // CLI-generated error text (e.g. usage limit), never shown as a reply
@@ -306,7 +306,7 @@ export class StreamTranslator {
     this.synthetic = '';
     this.activityIds = [];
     this.assistantIds = [];
-    this.rejected = null;
+    this.rejected = [];
     this.replyCheckNotes = [];
   }
 

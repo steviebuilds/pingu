@@ -152,7 +152,9 @@ export function bgKilledTasks(stderr) {
 // The reply text of a turn held to settle with a later one: the question cards as their fallback text, the REACT line gone
 // (only the turn that ends the run stores a reaction, see finish).
 function heldReplyText(r, stream, where) {
-  return parseQuestions(stripReact(String(r.result || stream.last?.text || '').trim()).text, { quiet: true, where }).text;
+  let raw = String(r.result || stream.last?.text || '').trim();
+  if (!raw && stream.rejected.length) raw = stream.rejected.pop().text;
+  return parseQuestions(stripReact(raw).text, { quiet: true, where }).text;
 }
 
 export function isUrgentReport(text) {
@@ -1357,7 +1359,7 @@ export class Runner {
       },
       onActivity: (tool, summary) => stream.activityIds.push(this.activity(threadId, summary, { tool }).id),
       onReplyRejected: (messageId, feedback, text) => {
-        if (messageId && text) stream.rejected = { id: messageId, text };
+        if (messageId && text) stream.rejected.push({ id: messageId, text });
         const rules = rulesInFeedback(feedback);
         const note = this.activity(threadId, `Reply check: asked the bot to fix ${rules.length ? rules.join(', ') : 'its reply'}`, { replyCheck: rules });
         stream.activityIds.push(note.id);
@@ -1393,10 +1395,9 @@ export class Runner {
   finish(threadId, stream, result, meta, { more = false, consumed = [], held = false } = {}) {
     const idle = more ? 'running' : 'idle';
     let raw = String(result.result || stream.last?.text || '').trim();
-    if (!raw && stream.rejected) {
-      raw = stream.rejected.text;
-      stream.last = { ...stream.rejected };
-      stream.rejected = null;
+    if (!raw && stream.rejected.length) {
+      stream.last = stream.rejected.pop();
+      raw = stream.last.text;
     }
     const reply = processReply(raw, this.config);
     const thread = this.store.getThread(threadId);
@@ -1462,7 +1463,7 @@ export class Runner {
       this.activity(threadId, `Flagged for ${this.ownerName()} ${by} (the bot replied NO_REPLY)`, { flaggedBy: reply.flaggedBy });
     }
     if (message) this.bus.emit('message.completed', message);
-    this.dropRejected(threadId, stream, reply.noReply);
+    if (reply.noReply || (message && reply.text)) this.dropRejected(threadId, stream, reply.noReply);
     // Older cards of a question that was answered and is asked again are open again.
     this.emitQuestionMessages(threadId, reopened, message?.id);
     const keepFlag = !child && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
@@ -1475,12 +1476,11 @@ export class Runner {
   }
 
   dropRejected(threadId, stream, noReply) {
-    const rejected = stream.rejected;
+    const rejected = stream.rejected.splice(0);
     const notes = noReply ? stream.replyCheckNotes.splice(0) : [];
-    stream.rejected = null;
     try {
       let removed = 0;
-      for (const id of [rejected?.id, ...notes]) if (id && this.store.deleteMessage(id)) {
+      for (const id of [...rejected.map((entry) => entry.id), ...notes]) if (id && this.store.deleteMessage(id)) {
         this.bus.emit('message.deleted', { threadId, id });
         removed++;
       }
