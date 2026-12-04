@@ -204,8 +204,8 @@ export function summarizeTool(name, input = {}, cwd = '') {
 //   textStart() -> id, textDelta(id, text), textComplete(id, text), activity(name, summary)
 // Only top-level events count; subagent traffic (parent_tool_use_id set) is skipped.
 export class StreamTranslator {
-  constructor({ cwd, onTextStart, onTextDelta, onTextComplete, onActivity, onRateLimit }) {
-    Object.assign(this, { cwd, onTextStart, onTextDelta, onTextComplete, onActivity, onRateLimit });
+  constructor({ cwd, onTextStart, onTextDelta, onTextComplete, onActivity, onRateLimit, onReplyRejected }) {
+    Object.assign(this, { cwd, onTextStart, onTextDelta, onTextComplete, onActivity, onRateLimit, onReplyRejected });
     this.open = null; // { id, text } for the text block being streamed
     this.buffer = ''; // leading whitespace not yet shown
     this.last = null; // { id, text } for the latest assistant text with no tool use after it
@@ -232,6 +232,16 @@ export class StreamTranslator {
       const e = event.event ?? {};
       if (e.type === 'content_block_start' && e.content_block?.type === 'text') this.buffer = '';
       if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta') this.delta(e.delta.text ?? '');
+      return;
+    }
+    if (event.type === 'user' && !event.isReplay) {
+      const content = event.message?.content;
+      const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
+      if (text.startsWith('Stop hook feedback:') && text.includes('reply-check:')) {
+        this.finishOpen();
+        this.onReplyRejected?.(this.last?.id, text);
+        this.last = null;
+      }
       return;
     }
     if (event.type === 'assistant') {

@@ -7,6 +7,7 @@ serves the HTTP API described in [docs/API.md](../docs/API.md). Node 22.13 or la
 
 - `index.mjs` starts the server. `config.mjs` resolves the engine and data directories and reads the settings.
 - `app.mjs` holds the routes, `runner.mjs` runs bots, `store.mjs` owns the database, `routines.mjs` reads the schedules.
+- `reply-check.mjs` and `bin/pingu-reply-check` are the reply check: a Stop hook that, once per reply, asks a bot to fix four format mistakes (a NO_REPLY line mixed with text, times written in UTC, a rejected question block or table, a provisional question id in a thread that reaches the owner). It never drops a reply, skips read-only runs and is off with `PINGU_REPLY_CHECK=0`.
 - `test/` holds the `node:test` suite. `test/fake-claude.mjs` stands in for the `claude` CLI and `test/helpers.mjs`
   starts a server against a temporary data directory.
 

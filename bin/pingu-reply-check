@@ -1,0 +1,40 @@
+#!/usr/bin/env node
+// Claude Code Stop hook: checks a bot's final reply for format mistakes (server/reply-check.mjs) and, the first time,
+// asks the bot to send it again fixed. It never drops a reply: the hook runs once per reply, and any error lets the run end.
+//
+//   pingu-reply-check < hook-input.json
+//
+// Reads the Stop hook's JSON on stdin (stop_hook_active, last_assistant_message). Context comes from $PINGU_REPLY_CONTEXT
+// (JSON: city, tz, ownerName, topLevel). Prints {"decision":"block","reason":...} when something needs fixing, nothing otherwise.
+// $PINGU_REPLY_CHECK=0 turns it off. With $PINGU_STATE_DIR set, each flagged reply adds a line to reply-check.jsonl there.
+// Always exits 0.
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+async function main() {
+  if (process.env.PINGU_REPLY_CHECK === '0') return;
+  const input = JSON.parse(fs.readFileSync(0, 'utf8'));
+  if (!input || input.stop_hook_active === true || typeof input.last_assistant_message !== 'string' || !input.last_assistant_message) return;
+  let ctx = {};
+  try {
+    ctx = JSON.parse(process.env.PINGU_REPLY_CONTEXT || '{}') || {};
+  } catch {}
+  const here = path.dirname(fs.realpathSync(__filename));
+  const { checkReply, feedbackFor } = await import(pathToFileURL(path.join(here, '..', 'server', 'reply-check.mjs')).href);
+  const problems = checkReply(input.last_assistant_message, ctx);
+  if (!problems.length) return;
+  if (process.env.PINGU_STATE_DIR) {
+    try {
+      const line = { ts: new Date().toISOString(), bot: process.env.PINGU_BOT ?? null, thread: process.env.PINGU_THREAD_ID ?? null, rules: [...new Set(problems.map((p) => p.rule))] };
+      fs.appendFileSync(path.join(process.env.PINGU_STATE_DIR, 'reply-check.jsonl'), `${JSON.stringify(line)}\n`);
+    } catch {}
+  }
+  process.stdout.write(`${JSON.stringify({ decision: 'block', reason: feedbackFor(problems) })}\n`);
+}
+
+main().then(
+  () => process.exit(0),
+  () => process.exit(0),
+);

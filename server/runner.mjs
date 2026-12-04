@@ -35,6 +35,7 @@ import { BotError, normalizeEmoji } from './bots.mjs';
 import { DEFAULT_LEAD_BOT, DEFAULT_OWNER_NAME, ENGINE_DIR, realPath } from './config.mjs';
 import { StreamTranslator, cleanEnv, startClaude } from './claude.mjs';
 import { hasQuestionBlock, parseQuestions } from './questions.mjs';
+import { checkReply, rulesInFeedback } from './reply-check.mjs';
 import { continueText, describe, externalProgressAt, giveUpText, newWatch, observe, ownerTime } from './stall.mjs';
 import { routineEntry } from './routines.mjs';
 import { publicThread } from './store.mjs';
@@ -235,6 +236,8 @@ export function runPaths({ dataDir, engineDir = ENGINE_DIR }, basePath = process
   };
 }
 
+const replyCheckCommand = ({ engineDir = ENGINE_DIR }) => `'${join(engineDir, 'bin', 'pingu-reply-check').replace(/'/g, `'\\''`)}'`;
+
 export class Runner {
   constructor({ config, store, bus, loadBots }) {
     Object.assign(this, { config, store, bus, loadBots });
@@ -250,6 +253,10 @@ export class Runner {
       this.stallTimer = setInterval(() => this.checkStalls(), config.stallCheckMs ?? 60_000);
       this.stallTimer.unref?.();
     }
+  }
+
+  replyContext(thread) {
+    return { city: this.config.city, tz: this.config.tz, ownerName: this.ownerName(), topLevel: !isChildThread(thread) };
   }
 
   leadBot() {
@@ -661,16 +668,18 @@ export class Runner {
       const preamble = buildPreamble({ botId: thread.bot, bot, bots, thread, parent, message: batch[0], held: heldNow.length, ...this.names() });
       // Like T3 Code: fast mode is a settings override. Always explicit, so Off means off.
       const skillOverrides = hiddenSkills(cwd);
-      const settings = JSON.stringify({
+      const baseSettings = {
         fastMode: current.fast,
         ...(skillOverrides ? { skillOverrides } : {}),
         ...(current.readOnly ? { permissions: { deny: readOnlyDeny(process.env.HOME ?? homedir(), cwd) } } : {}),
-      });
+      };
+      const settings = JSON.stringify(baseSettings);
+      const replyCheck = this.config.replyCheck !== false && !current.readOnly;
       const args = [
         '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--dangerously-skip-permissions',
         ...(live ? ['--input-format', 'stream-json', '--replay-user-messages'] : []),
         '--model', current.model, '--effort', current.effort, '--append-system-prompt', preamble,
-        '--settings', settings,
+        '--settings', replyCheck ? JSON.stringify({ ...baseSettings, hooks: { Stop: [{ hooks: [{ type: 'command', command: replyCheckCommand(this.config), timeout: 10 }] }] } }) : settings,
         resume ? '--resume' : '--session-id', current.sessionId,
         // A reader of untrusted text can't act: three read tools, no MCP servers (no --mcp-config, so none at all).
         ...(current.readOnly ? ['--tools', READ_ONLY_TOOLS.join(','), '--strict-mcp-config'] : []),
@@ -680,7 +689,9 @@ export class Runner {
         PINGU_BOT: thread.bot,
         ...runPaths(this.config),
         PINGU_THREAD_ID: threadId,
+        PINGU_STATE_DIR: this.config.stateDir,
         PINGU_URL: this.config.publicUrl,
+        ...(replyCheck ? { PINGU_REPLY_CONTEXT: JSON.stringify(this.replyContext(thread)) } : {}),
         ...compactEnv(this.config.compactTokens),
         CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: String(this.config.bgWaitCeilingMs ?? 600_000), // after stdin closes (never while a subagent holds it open)
       });
@@ -1344,6 +1355,12 @@ export class Runner {
         else this.bus.emit('message.completed', this.store.updateMessage(messageId, { text }));
       },
       onActivity: (tool, summary) => stream.activityIds.push(this.activity(threadId, summary, { tool }).id),
+      onReplyRejected: (messageId, feedback) => {
+        if (messageId && this.store.deleteMessage(messageId)) this.bus.emit('message.deleted', { threadId, id: messageId });
+        stream.assistantIds = stream.assistantIds.filter((id) => id !== messageId);
+        const rules = rulesInFeedback(feedback);
+        stream.activityIds.push(this.activity(threadId, `Reply check: asked the bot to fix ${rules.length ? rules.join(', ') : 'its reply'}`, { replyCheck: rules }).id);
+      },
       onRateLimit: (info) => {
         try {
           recordGauge(this.config.stateDir, account, info);
@@ -1376,6 +1393,10 @@ export class Runner {
     const raw = String(result.result || stream.last?.text || '').trim();
     const reply = processReply(raw, this.config);
     const thread = this.store.getThread(threadId);
+    if (this.config.replyCheck !== false && !thread.readOnly) {
+      const left = checkReply(raw, this.replyContext(thread));
+      if (left.length) log(`reply-check: ${threadId} still has ${[...new Set(left.map((p) => p.rule))].join(', ')}`);
+    }
     const child = isChildThread(thread) || thread.ephemeral;
     const scripted = consumed.some((m) => ['heartbeat', 'schedule'].includes(m.meta?.source) && !m.meta.quiet);
     const alarm = !child && isAlarm(thread) && (this.store.countUserMessages(threadId) === 1 || scripted);

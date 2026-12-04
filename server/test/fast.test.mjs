@@ -15,7 +15,8 @@ test('run settings: fast mode (bot default, per-thread override, the outcome the
 
     const settingsOf = (threadId) => {
       const call = s.calls().filter((c) => c.event === 'start' && c.env.PINGU_THREAD_ID === threadId).at(-1);
-      return JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
+      const { hooks, ...settings } = JSON.parse(call.args[call.args.indexOf('--settings') + 1]);
+      return settings;
     };
     const reply = async (body) => {
       const created = await s.api('POST', '/api/threads', body);
