@@ -5,7 +5,11 @@ const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
 const NO_REPLY_LINE = /^(\*\*)?NO_REPLY(\*\*)?$/;
 const REACT_LINE = /^REACT:\s*\S+/;
 const QUESTION_TABLE = /^\s*\|\s*#\s*\|\s*Question\s*\|/i;
-const UTC_CLOCK = /(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\s*(?:[Uu][Tt][Cc]|[Gg][Mm][Tt])|Z)\b(?![+\-−]\d)/;
+const CLOCK = /(?<![\w:])(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?!\d)/g;
+const UTC_MARK = /^(?:\s*(?:[Uu][Tt][Cc]|[Gg][Mm][Tt])|Z)\b(?![+\-−]\d)/;
+const RANGE_GAP = /^\s*(?:[-–—]|to|until)\s*$/i;
+const DECORATED_NO_REPLY = /^[*_`~\s]*NO_REPLY[*_`~.!\s]*$/;
+const QUOTE_OR_CODE_LINE = /^(?: {0,3}>| {4}|\t)/;
 const SHOW_LINES = 3;
 const SHOW_CHARS = 90;
 
@@ -47,15 +51,50 @@ function noReplyMixed(text, prose, ctx) {
   }];
 }
 
+function zoneLabel(ctx) {
+  const segment = String(ctx.tz ?? '').split('/').pop().replace(/_/g, ' ');
+  const city = String(ctx.city ?? '').trim();
+  return { city: city && city !== ctx.tz ? city : segment, names: [city, segment].filter((n) => n && n !== ctx.tz).map((n) => n.toLowerCase()) };
+}
+
+function zoneIsUtcNow(ctx) {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: ctx.tz, timeZoneName: 'shortOffset' }).formatToParts(ctx.now ?? new Date());
+    const offset = parts.find((p) => p.type === 'timeZoneName')?.value;
+    return offset === 'GMT' || /^GMT[+\-−]0(?::00)?$/.test(offset ?? '');
+  } catch {
+    return false;
+  }
+}
+
+function hasUtcOnlyTime(line) {
+  const clocks = [...line.matchAll(CLOCK)].map((m) => ({ start: m.index, end: m.index + m[0].length }));
+  if (!clocks.length) return false;
+  const marked = clocks.map((c) => UTC_MARK.test(line.slice(c.end)));
+  for (let i = clocks.length - 2; i >= 0; i--) {
+    if (!marked[i] && marked[i + 1] && RANGE_GAP.test(line.slice(clocks[i].end, clocks[i + 1].start))) marked[i] = true;
+  }
+  return marked.some(Boolean) && marked.every(Boolean);
+}
+
 function utcTimes(prose, ctx) {
-  const city = String(ctx.city ?? '').toLowerCase();
-  const bad = prose.filter((line) => UTC_CLOCK.test(line) && !(city && line.toLowerCase().includes(city)));
+  if (zoneIsUtcNow(ctx)) return [];
+  const { city, names } = zoneLabel(ctx);
+  const bad = prose.filter((line) => !QUOTE_OR_CODE_LINE.test(line) && hasUtcOnlyTime(line) && !names.some((n) => line.toLowerCase().includes(n)));
   if (!bad.length) return [];
   const shown = bad.slice(0, SHOW_LINES).map((line) => `"${clip(line)}"`).join('; ');
-  const place = ctx.city ?? 'local';
   return [{
     rule: 'utc-time',
-    message: `times for ${ctx.ownerName} go in ${place} time (${ctx.tz}), not UTC. Found: ${shown}. Write "21:38 ${place}", or give both ("14:38 UTC, 21:38 ${place}").`,
+    message: `times for ${ctx.ownerName} go in ${city} time, not UTC. Found: ${shown}. Write "21:38 ${city}", or give both ("14:38 UTC, 21:38 ${city}").`,
+  }];
+}
+
+function noReplyExact(text, ctx) {
+  const whole = text.trim();
+  if (whole === 'NO_REPLY' || !DECORATED_NO_REPLY.test(whole)) return [];
+  return [{
+    rule: 'no-reply-exact',
+    message: `your whole reply is a decorated NO_REPLY ("${clip(whole)}"), which may be shown to ${ctx.ownerName} as text. If nothing needs ${ctx.ownerName}, reply with exactly NO_REPLY: no formatting, no punctuation, nothing else.`,
   }];
 }
 
@@ -86,13 +125,13 @@ function questionProblems(text, prose, ctx) {
 
 /**
  * Format checks on a bot's final reply: [{ rule, message }], empty when the reply is fine.
- * ctx is { city, tz, ownerName, topLevel }; topLevel means the thread reaches the owner directly (not a bot child thread).
+ * ctx is { city, tz, ownerName, topLevel, now? }; now (a Date) is for tests; topLevel means the thread reaches the owner directly (not a bot child thread).
  */
 export function checkReply(text, ctx = {}) {
   const source = String(text ?? '');
   const c = { ownerName: 'the owner', tz: 'UTC', ...ctx };
   const prose = proseLines(source);
-  return [...noReplyMixed(source, prose, c), ...utcTimes(prose, c), ...questionProblems(source, prose, c)];
+  return [...noReplyExact(source, c), ...noReplyMixed(source, prose, c), ...utcTimes(prose, c), ...questionProblems(source, prose, c)];
 }
 
 export const HOOK_TAG = 'reply-check:';

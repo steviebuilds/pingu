@@ -49,6 +49,7 @@
 //                       (under $PINGU_TASKS_TMP/<project>/<session>/tasks/), then reply
 //   HOOK_FIX:<words_with_underscores>   a Stop hook rejects the reply: after it, emit the CLI's "Stop hook feedback" user event
 //                       (a reply-check one) and send <words> as a second reply, which is the result
+//                       (NO_REPLY stays literal; ERROR ends the turn with an error result; EMPTY with an empty result and no second reply)
 //   FAST_OK             with --settings fastMode true, report fast mode on and usage.speed fast
 //                       (otherwise fast mode is reported off: extra_usage_disabled, like today's accounts)
 //
@@ -448,15 +449,21 @@ async function runTurn(items, index) {
   out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply.slice(half) } }, ...top });
   out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: reply }] }, ...top });
   out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
-  const fixed = prompt.match(/HOOK_FIX:(\S+)/)?.[1].replace(/_/g, ' ');
-  if (fixed) {
+  const hookWord = prompt.match(/HOOK_FIX:(\S+)/)?.[1];
+  const hookEnd = hookWord === 'ERROR' || hookWord === 'EMPTY' ? hookWord : undefined;
+  const fixed = hookWord === undefined || hookEnd ? undefined : hookWord === 'NO_REPLY' ? hookWord : hookWord.replace(/_/g, ' ');
+  if (hookWord) {
     out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'Stop hook feedback:\nreply-check: fix before this run ends (no-reply-mixed, utc-time):\n- fix it' }] }, parent_tool_use_id: null, isSynthetic: true });
-    out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, ...top });
-    out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fixed } }, ...top });
-    out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: fixed }] }, ...top });
-    out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
+    if (fixed) {
+      out({ type: 'stream_event', event: { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } }, ...top });
+      out({ type: 'stream_event', event: { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: fixed } }, ...top });
+      out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: fixed }] }, ...top });
+      out({ type: 'stream_event', event: { type: 'content_block_stop', index: 0 }, ...top });
+    }
   }
-  result({ result: fixed ?? final ?? reply, total_cost_usd: 0.001 * (index + 1) }); // cumulative for the process, like the real CLI
+  if (hookEnd === 'ERROR') result({ is_error: true, result: 'Something broke' });
+  else if (hookEnd === 'EMPTY') result({ result: '', total_cost_usd: 0.001 * (index + 1) });
+  else result({ result: fixed ?? final ?? reply, total_cost_usd: 0.001 * (index + 1) }); // cumulative for the process, like the real CLI
   // BG_SUBAGENT_CHATTER: a running subagent speaks after the reply (the real CLI streams these with parent_tool_use_id set)
   if (bgWait !== undefined && prompt.includes('BG_SUBAGENT_CHATTER')) out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: 'subagent working' }] }, parent_tool_use_id: 't1' });
   if (bgWait !== undefined) {

@@ -211,6 +211,8 @@ export class StreamTranslator {
     this.last = null; // { id, text } for the latest assistant text with no tool use after it
     this.activityIds = []; // ids of the activity messages this turn produced (see resetTurn)
     this.assistantIds = []; // ids of the assistant messages this turn opened, in-between text included
+    this.rejected = null;
+    this.replyCheckNotes = [];
     this.rateLimit = null; // rate_limit_info when the CLI reports a rejection
     this.synthetic = ''; // CLI-generated error text (e.g. usage limit), never shown as a reply
     this.fastMode = null; // { state, reason } from the init event
@@ -239,7 +241,7 @@ export class StreamTranslator {
       const text = typeof content === 'string' ? content : Array.isArray(content) ? content.filter((b) => b?.type === 'text').map((b) => b.text).join('\n') : '';
       if (text.startsWith('Stop hook feedback:') && text.includes('reply-check:')) {
         this.finishOpen();
-        this.onReplyRejected?.(this.last?.id, text);
+        this.onReplyRejected?.(this.last?.id, text, this.last?.text);
         this.last = null;
       }
       return;
@@ -304,6 +306,8 @@ export class StreamTranslator {
     this.synthetic = '';
     this.activityIds = [];
     this.assistantIds = [];
+    this.rejected = null;
+    this.replyCheckNotes = [];
   }
 
   discardOpen() {

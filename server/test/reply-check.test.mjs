@@ -10,7 +10,7 @@ import { checkReply, feedbackFor, rulesInFeedback } from '../reply-check.mjs';
 import { settled, startServer } from './helpers.mjs';
 
 const HOOK = fileURLToPath(new URL('../../bin/pingu-reply-check', import.meta.url));
-const CTX = { city: 'Lisbon', tz: 'Europe/Lisbon', ownerName: 'Sam', topLevel: true };
+const CTX = { city: 'Singapore', tz: 'Asia/Singapore', ownerName: 'Sam', topLevel: true };
 const rules = (text, ctx = CTX) => checkReply(text, ctx).map((p) => p.rule);
 const question = (id, extra = {}) => `\`\`\`question\n${JSON.stringify({ id, title: 'Ship it today?', options: [{ text: 'Yes, ship it' }, { text: 'No, hold it' }], ...extra })}\n\`\`\``;
 
@@ -23,7 +23,6 @@ describe('no-reply-mixed', () => {
 
   test('a bare NO_REPLY, a REACT line, NEEDS_OWNER and prose mentions are fine', () => {
     assert.deepEqual(rules('NO_REPLY'), []);
-    assert.deepEqual(rules('  **NO_REPLY**\n'), []);
     assert.deepEqual(rules('REACT: 👍\nNO_REPLY'), []);
     assert.deepEqual(rules('NO_REPLY\nNEEDS_OWNER'), []);
     assert.deepEqual(rules("A bare reply isn't NO_REPLY, so it shows."), []);
@@ -47,10 +46,11 @@ describe('utc-time', () => {
 
   test('names the lines it found and suggests the city', () => {
     const [problem] = checkReply('Fine line.\ndeployed at 11:21 UTC', CTX);
-    assert.match(problem.message, /Sam go in Lisbon time \(Europe\/Lisbon\)/);
+    assert.match(problem.message, /Sam go in Singapore time, not UTC/);
+    assert.doesNotMatch(problem.message, /Asia\/Singapore/);
     assert.match(problem.message, /"deployed at 11:21 UTC"/);
     assert.doesNotMatch(problem.message, /Fine line/);
-    assert.match(problem.message, /21:38 Lisbon/);
+    assert.match(problem.message, /21:38 Singapore/);
   });
 
   test('quotes at most three lines, clipped', () => {
@@ -62,9 +62,9 @@ describe('utc-time', () => {
 
   test('leaves lines that also carry the city, clock-less mentions and code alone', () => {
     for (const text of [
-      'from 00:00 UTC on 30 Nov (07:00 Lisbon)',
-      'since 09:00 UTC, 16:00 Lisbon',
-      'since 09:00 UTC, 16:00 lisbon',
+      'from 00:00 UTC on 30 Nov (07:00 Singapore)',
+      'since 09:00 UTC, 16:00 Singapore',
+      'since 09:00 UTC, 16:00 singapore',
       'midnight UTC',
       'times in UTC',
       'The cron is `0 11 * * * 11:21 UTC` today',
@@ -74,6 +74,60 @@ describe('utc-time', () => {
       'Set to 07:00 UTC+7',
       'ISO stamp 2026-12-04T11:02:00Z in the log',
     ]) assert.deepEqual(rules(text), [], text);
+  });
+});
+
+describe('utc-time false positives', () => {
+  test('a line that also has an unmarked clock time is left alone, a plain UTC range is not', () => {
+    assert.deepEqual(rules('Deploy ran at 14:38 UTC (21:38 your time).'), []);
+    assert.deepEqual(rules('Ran 09:00 UTC then again at 17:30 local'), []);
+    assert.deepEqual(rules('Window 13:00-14:10 UTC'), ['utc-time']);
+    assert.deepEqual(rules('From 09:00 to 17:00 UTC'), ['utc-time']);
+  });
+
+  test('the city, or the last segment of the zone, matches in any case', () => {
+    const london = { ...CTX, city: undefined, tz: 'Europe/London', now: new Date('2026-07-01T12:00:00Z') };
+    assert.deepEqual(rules('deployed at 11:21 UTC (12:21 London)', london), []);
+    assert.deepEqual(rules('deployed at 11:21 UTC (12:21 LONDON)', london), []);
+    assert.deepEqual(rules('deployed at 11:21 UTC', london), ['utc-time']);
+    const buenos = { ...CTX, city: undefined, tz: 'America/Argentina/Buenos_Aires' };
+    assert.deepEqual(rules('at 11:21 UTC, 08:21 buenos aires', buenos), []);
+    assert.deepEqual(rules('at 11:21 UTC', { ...CTX, city: 'Nowhere Town' }), ['utc-time']);
+    assert.deepEqual(rules('at 11:21 UTC, 19:21 Singapore', { ...CTX, city: 'Nowhere Town' }), []);
+  });
+
+  test('feedback names the city, else the zone segment, never the IANA id', () => {
+    const named = checkReply('at 11:21 UTC', CTX)[0].message;
+    assert.match(named, /go in Singapore time/);
+    const unnamed = checkReply('at 11:21 UTC', { ...CTX, city: undefined, tz: 'Asia/Ho_Chi_Minh' })[0].message;
+    assert.match(unnamed, /go in Ho Chi Minh time/);
+    const sameAsZone = checkReply('at 11:21 UTC', { ...CTX, city: 'Asia/Singapore' })[0].message;
+    assert.match(sameAsZone, /go in Singapore time/);
+    for (const message of [named, unnamed, sameAsZone]) assert.doesNotMatch(message, /\w\/\w/);
+  });
+
+  test('the rule is skipped while the owner zone is at UTC+0, and kept when that is unknown', () => {
+    const winter = { ...CTX, city: undefined, tz: 'Europe/London', now: new Date('2026-01-15T12:00:00Z') };
+    const summer = { ...winter, now: new Date('2026-07-15T12:00:00Z') };
+    assert.deepEqual(rules('deployed at 11:21 UTC', winter), []);
+    assert.deepEqual(rules('deployed at 11:21 UTC', { ...winter, tz: 'UTC' }), []);
+    assert.deepEqual(rules('deployed at 11:21 UTC', summer), ['utc-time']);
+    assert.deepEqual(rules('deployed at 11:21 UTC', { ...CTX, tz: 'Not/AZone', city: 'Elsewhere' }), ['utc-time']);
+  });
+
+  test('quoted lines and indented code lines are ignored like fenced code', () => {
+    assert.deepEqual(rules('> deployed at 11:21 UTC'), []);
+    assert.deepEqual(rules('Log:\n    deployed at 11:21 UTC'), []);
+    assert.deepEqual(rules('Log:\n\tdeployed at 11:21 UTC'), []);
+    assert.deepEqual(rules('Log:\n   deployed at 11:21 UTC'), ['utc-time']);
+  });
+});
+
+describe('no-reply-exact', () => {
+  test('a decorated NO_REPLY is flagged, an exact one never is', () => {
+    for (const text of ['**NO_REPLY**', '`NO_REPLY`', 'NO_REPLY.', '  **NO_REPLY**\n', '_NO_REPLY_']) assert.deepEqual(rules(text), ['no-reply-exact'], text);
+    for (const text of ['NO_REPLY', '  NO_REPLY\n', 'NO_REPLY is the word.', 'Use **NO_REPLY** when idle.']) assert.deepEqual(rules(text), [], text);
+    assert.match(checkReply('**NO_REPLY**', CTX)[0].message, /exactly NO_REPLY/);
   });
 });
 
@@ -174,6 +228,14 @@ describe('bin/pingu-reply-check', () => {
     }
   });
 
+  test('an internal error exits 0 with one pingu-reply-check: line on stderr', () => {
+    const res = run('not json at all');
+    assert.deepEqual([res.status, res.stdout], [0, '']);
+    assert.match(res.stderr, /^pingu-reply-check: .+\n$/);
+    assert.equal(res.stderr.trim().split('\n').length, 1);
+    assert.equal(run(mixed).stderr, '');
+  });
+
   test('fails open: garbage stdin, empty stdin and a broken context exit 0 silently', () => {
     for (const res of [run('not json at all'), run(''), run('null'), run(mixed, { PINGU_REPLY_CONTEXT: '{broken' })]) assert.equal(res.status, 0);
     assert.equal(run('not json at all').stdout, '');
@@ -195,7 +257,7 @@ describe('StreamTranslator and a rejected reply', () => {
       onTextDelta() {},
       onTextComplete() {},
       onActivity() {},
-      onReplyRejected: (id, text) => seen.push([id, text]),
+      onReplyRejected: (id, text, replyText) => seen.push([id, text, replyText]),
     });
     return { stream, seen };
   };
@@ -204,10 +266,17 @@ describe('StreamTranslator and a rejected reply', () => {
     const { stream, seen } = make();
     stream.handle(assistant('Nothing needs you.\nNO_REPLY'));
     stream.handle(feedback('Stop hook feedback:\nreply-check: fix it'));
-    assert.deepEqual(seen, [['m1', 'Stop hook feedback:\nreply-check: fix it']]);
+    assert.deepEqual(seen, [['m1', 'Stop hook feedback:\nreply-check: fix it', 'Nothing needs you.\nNO_REPLY']]);
     assert.equal(stream.last, null);
     stream.handle(assistant('NO_REPLY'));
     assert.equal(stream.last.id, 'm2');
+  });
+
+  test('accepts the transcript form: string content with isMeta', () => {
+    const { stream, seen } = make();
+    stream.handle(assistant('First version'));
+    stream.handle({ type: 'user', message: { role: 'user', content: 'Stop hook feedback:\nreply-check: fix it' }, parent_tool_use_id: null, isMeta: true });
+    assert.deepEqual(seen, [['m1', 'Stop hook feedback:\nreply-check: fix it', 'First version']]);
   });
 
   test('ignores replays, subagent events and other hook feedback', () => {
@@ -239,7 +308,7 @@ describe('runner wiring', () => {
     const hook = settingsOf(call).hooks.Stop[0].hooks[0];
     assert.equal(hook.type, 'command');
     assert.equal(hook.timeout, 10);
-    assert.equal(hook.command, `'${join(s.engineDir, 'bin', 'pingu-reply-check')}'`);
+    assert.equal(hook.command, `'${process.execPath}' '${join(s.engineDir, 'bin', 'pingu-reply-check')}'`);
     assert.deepEqual(JSON.parse(call.env.PINGU_REPLY_CONTEXT), { city: 'Lisbon', tz: 'Europe/Lisbon', ownerName: 'Alex', topLevel: true });
     assert.equal(call.env.PINGU_STATE_DIR, s.stateDir);
 
@@ -268,5 +337,44 @@ describe('runner wiring', () => {
     assert.deepEqual(shown, ['All fine']);
     const lines = messages.filter((m) => m.role === 'activity').map((m) => m.text);
     assert.ok(lines.includes('Reply check: asked the bot to fix no-reply-mixed, utc-time'), lines.join('|'));
+  });
+
+  const assistantTexts = (messages) => messages.filter((m) => m.role === 'assistant').map((m) => m.text);
+  const checkLines = (messages) => messages.filter((m) => m.role === 'activity' && m.text.startsWith('Reply check:'));
+
+  test('a retry that ends in an error leaves the rejected reply in place', async () => {
+    const run = await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:Nothing new.\nNO_REPLY END_SAY HOOK_FIX:ERROR', source: 'heartbeat' });
+    const { thread, messages } = await settled(s, run.body.threadId);
+    assert.equal(thread.status, 'failed');
+    assert.ok(assistantTexts(messages).includes('Nothing new.\nNO_REPLY'), JSON.stringify(assistantTexts(messages)));
+    assert.equal(s.pingu.store.getMessages(run.body.threadId).filter((m) => m.role === 'assistant' && m.text).length, 1);
+  });
+
+  test('a retry with no text keeps the rejected reply as the reply', async () => {
+    const run = await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:Build passed, see the PR. END_SAY HOOK_FIX:EMPTY', source: 'heartbeat' });
+    const { thread, messages } = await settled(s, run.body.threadId);
+    assert.deepEqual(assistantTexts(messages), ['Build passed, see the PR.']);
+    assert.equal(thread.preview, 'Build passed, see the PR.');
+  });
+
+  test('a normal retry leaves only the fixed reply and a restored preview', async () => {
+    const run = await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:Early version. END_SAY HOOK_FIX:Fixed_version', source: 'heartbeat' });
+    const { thread, messages } = await settled(s, run.body.threadId);
+    assert.deepEqual(assistantTexts(messages), ['Fixed version']);
+    assert.equal(thread.preview, 'Fixed version');
+    assert.equal(checkLines(messages).length, 1);
+  });
+
+  test('a retry that is exactly NO_REPLY deletes a routine thread as before', async () => {
+    const run = await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:Nothing new.\nNO_REPLY END_SAY HOOK_FIX:NO_REPLY', source: 'heartbeat' });
+    assert.deepEqual(await settled(s, run.body.threadId), { deleted: true });
+  });
+
+  test('a retry that is NO_REPLY in an owner thread leaves no reply, no check line and the owner message as preview', async () => {
+    const created = await s.api('POST', '/api/threads', { bot: 'brief', text: 'SAY:Nothing new.\nNO_REPLY END_SAY HOOK_FIX:NO_REPLY' });
+    const { thread, messages } = await settled(s, created.body.id);
+    assert.deepEqual(assistantTexts(messages), []);
+    assert.deepEqual(checkLines(messages), []);
+    assert.equal(thread.preview, messages.find((m) => m.role === 'user').text.replace(/\s+/g, ' ').slice(0, 140));
   });
 });
