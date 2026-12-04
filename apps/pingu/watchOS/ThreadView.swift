@@ -56,7 +56,8 @@ struct ThreadView: View {
             activity.isEligibleForHandoff = true
             activity.addUserInfoEntries(from: [WatchAPI.handoffThreadKey: threadID])
         }
-        .sheet(isPresented: Binding(get: { store.voice.phase != .idle }, set: { if !$0 { store.voice.discard() } })) {
+        .sheet(isPresented: Binding(get: { store.voice.phase != .idle && store.newChat.stage != .recording },
+                                    set: { if !$0 { store.voice.discard() } })) {
             VoiceNoteSheet(threadID: threadID)
         }
         .alert("Open on iPhone", isPresented: $showingHandoffHint) {

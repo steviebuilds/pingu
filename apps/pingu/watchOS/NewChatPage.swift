@@ -109,7 +109,7 @@ struct NewChatContent: View {
                         clock(duration, caption: "Recorded")
                         controls(big: big)
                     case .micFailed(let message, let canRetry):
-                        outcome("mic.slash.fill", .orange, title: "Mic didn't start", detail: message)
+                        outcome("mic.slash.fill", .orange, title: "Mic didn't start", detail: message, big: big)
                         if canRetry {
                             Button("Try again", action: actions.retryMic).font(.footnote)
                         }
@@ -120,7 +120,7 @@ struct NewChatContent: View {
                         Text("Starting a chat with \(who)").font(.footnote).foregroundStyle(.secondary)
                     case .sent(let threadID):
                         outcome("checkmark.circle.fill", .green, title: "New chat started",
-                                detail: threadID == nil ? "It's on your iPhone and Mac" : nil)
+                                detail: threadID == nil ? "It's on your iPhone and Mac" : nil, big: big)
                         if threadID != nil {
                             Button("Open chat", action: actions.open).buttonStyle(.borderedProminent).tint(.brand)
                             Button(action: actions.again) {
@@ -132,12 +132,12 @@ struct NewChatContent: View {
                             againButton
                         }
                     case .queued(let message):
-                        outcome("iphone.slash", .orange, title: "Waiting for iPhone", detail: message)
-                        againButton
+                        outcome("iphone.slash", .orange, title: "Waiting for iPhone", detail: message, big: big)
+                        doneButton
                     case .failed(let why, let willRetry):
-                        outcome("exclamationmark.triangle.fill", .red, title: "Couldn't start the chat",
-                                detail: willRetry ? "\(Self.sentence(why)). Will try again." : Self.sentence(why))
-                        againButton
+                        outcome("exclamationmark.triangle.fill", .red, title: willRetry ? "Not sent yet" : "Couldn't send",
+                                detail: willRetry ? "\(Self.sentence(why)). Will try again." : Self.sentence(why), big: big)
+                        if willRetry { doneButton } else { againButton }
                     }
                 }
                 .multilineTextAlignment(.center)
@@ -221,9 +221,9 @@ struct NewChatContent: View {
         .padding(.horizontal, 4)
     }
 
-    private func outcome(_ symbol: String, _ color: Color, title: String, detail: String?) -> some View {
+    private func outcome(_ symbol: String, _ color: Color, title: String, detail: String?, big: CGFloat) -> some View {
         VStack(spacing: 4) {
-            Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(color)
+            Image(systemName: symbol).font(.system(size: min(30, big * 0.34))).foregroundStyle(color)
             Text(title).font(.headline)
             if let detail {
                 Text(detail).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -237,6 +237,10 @@ struct NewChatContent: View {
 
     private var cancelButton: some View {
         Button("Cancel", role: .destructive, action: actions.cancel).font(.footnote).buttonStyle(.plain).foregroundStyle(.red)
+    }
+
+    private var doneButton: some View {
+        Button("Done", action: actions.again).font(.footnote).buttonStyle(.bordered)
     }
 
     private var againButton: some View {

@@ -50,6 +50,13 @@ struct NewChatFlow: Equatable {
         return true
     }
 
+    mutating func leave() {
+        switch stage {
+        case .sent, .queued, .failed: reset()
+        case .idle, .recording, .sending: break
+        }
+    }
+
     mutating func reset() {
         guard stage != .recording else { return }
         stage = .idle

@@ -53,8 +53,12 @@ final class WatchStore {
     /// A short line for the thread screen: "Sent", "Voice note sent", or why it wasn't.
     var notice: String?
     /// The page the app shows under any open thread. Opens on the Chief of Staff's.
-    var page: WatchPage = .cos
-    var path: [String] = []
+    var page: WatchPage = .cos {
+        didSet { if oldValue == .newChat, page != .newChat { newChat.leave() } }
+    }
+    var path: [String] = [] {
+        didSet { if !path.isEmpty { newChatCovered() } }
+    }
     /// A question card the open thread scrolls to (set when a question notification opens the thread).
     var scrollTarget: String?
     let voice = WatchVoiceRecorder()
@@ -280,6 +284,17 @@ final class WatchStore {
         awake { [delivery] in
             await delivery.send(file: note.file, threadID: "", duration: note.duration, levels: note.levels, diag: note.diag,
                                 bot: WatchPage.chiefOfStaff, requestID: requestID)
+        }
+    }
+
+    private func newChatCovered() {
+        guard newChat.stage == .recording else {
+            newChat.leave()
+            return
+        }
+        switch voice.phase {
+        case .recording, .finished: sendNewChat()
+        case .idle, .starting, .ready, .failed: cancelNewChat()
         }
     }
 
