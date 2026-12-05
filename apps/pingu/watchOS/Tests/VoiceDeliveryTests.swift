@@ -25,6 +25,7 @@ struct VoiceDeliveryTests {
         await newThreadInbox(dir)
         await newThreadDelivery(dir)
         newChatFlow()
+        newChatLink()
         micCheck()
         voiceSetup()
 

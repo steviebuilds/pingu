@@ -61,6 +61,7 @@ struct PinguWatchApp: App {
             }
             .environment(store)
             .tint(.brand)
+            .onOpenURL { store.openLink($0) }
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // The only automatic fetch: the first time the app is in front, and each return from the background (not
@@ -71,7 +72,10 @@ struct PinguWatchApp: App {
                 store.refreshIfStale()
             }
             store.voice.scenePhaseChanged(to: phase)
-            if phase == .active { store.flushVoiceOutbox() }
+            if phase == .active {
+                store.flushVoiceOutbox()
+                store.linkSceneActive()
+            }
         }
     }
 }

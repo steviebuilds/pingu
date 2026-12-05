@@ -69,6 +69,7 @@ final class WatchStore {
     @ObservationIgnored private var lastSummaryRequest: Date?
     @ObservationIgnored private var pending: [String: String] = [:]
     @ObservationIgnored private var pendingActions: [String: CardAction] = [:]
+    @ObservationIgnored private var linkStartPending = false
 
     private static let minimumInterval: TimeInterval = 30
     private static var snapshotURL: URL {
@@ -303,6 +304,36 @@ final class WatchStore {
     }
 
     func resetNewChat() { newChat.reset() }
+
+    func openLink(_ url: URL) {
+        guard let request = NewChatLink.parse(url) else { return }
+        let hasTake: Bool
+        switch voice.phase {
+        case .recording, .finished: hasTake = true
+        case .idle, .starting, .ready, .failed: hasTake = false
+        }
+        let plan = NewChatLink.plan(request, newChatRecording: newChat.stage == .recording, recorderHasTake: hasTake,
+                                    threadOpen: !path.isEmpty)
+        guard case .newChat(let closeThread, let start) = plan else { return }
+        if closeThread {
+            scrollTarget = nil
+            path = []
+        }
+        page = .newChat
+        switch start {
+        case .none: return
+        case .fresh: recordNewChat()
+        case .resume: Task { await voice.start() }
+        }
+        linkStartPending = true
+    }
+
+    func linkSceneActive() {
+        guard linkStartPending else { return }
+        linkStartPending = false
+        guard newChat.stage == .recording, voice.phase == .ready, !voice.micJustAllowed else { return }
+        Task { await voice.start() }
+    }
 
     func openNewChat() {
         guard let threadID = newChat.threadID else { return }

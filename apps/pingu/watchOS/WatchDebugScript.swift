@@ -87,6 +87,10 @@ enum WatchDebugScript {
                     case "reset": store.resetNewChat()
                     case let name: if let flow = newChatFlow(name) { store.setNewChat(flow) } else { log("chat: no such step") }
                     }
+                case "link":
+                    store.openLink(NewChatLink.url)
+                case "state":
+                    log("state: page \(store.page.rawValue), chat \(store.newChat.stage), voice \(store.voice.phase), thread \(store.path.last ?? "none")")
                 case "mark":
                     break
                 default:

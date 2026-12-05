@@ -125,6 +125,9 @@ struct NewChatContent: View {
                             Button("Open chat", action: actions.open).buttonStyle(.borderedProminent).tint(.brand)
                             Button(action: actions.again) {
                                 Label("New chat", systemImage: "mic.fill").font(.footnote)
+                                    .padding(EdgeInsets(top: 8, leading: 12, bottom: 20, trailing: 12))
+                                    .contentShape(Rectangle())
+                                    .padding(EdgeInsets(top: -8, leading: -12, bottom: -20, trailing: -12))
                             }
                             .buttonStyle(.plain)
                             .foregroundStyle(Color.brand)
@@ -196,12 +199,16 @@ struct NewChatContent: View {
 
     private func controls(big: CGFloat) -> some View {
         let small = max(30, big * 0.42)
+        let reach = max(0, (44 - small) / 2)
         return HStack {
             Button(action: actions.cancel) {
                 Image(systemName: "xmark")
                     .font(.system(size: small * 0.4, weight: .bold))
                     .frame(width: small, height: small)
                     .background(Circle().fill(.gray.opacity(0.3)))
+                    .padding(reach)
+                    .contentShape(Rectangle())
+                    .padding(-reach)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Discard")
