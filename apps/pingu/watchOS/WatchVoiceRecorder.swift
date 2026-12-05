@@ -29,7 +29,7 @@ final class WatchVoiceRecorder: NSObject, AVAudioRecorderDelegate {
     @ObservationIgnored private var diag = VoiceDiag()
     @ObservationIgnored private var attempt = 0
     @ObservationIgnored private var setup = VoiceSetup.voiceChat
-    @ObservationIgnored private var scene: ScenePhase = .active
+    @ObservationIgnored private var scene: ScenePhase = .inactive
     @ObservationIgnored private var askedForMic = false
     @ObservationIgnored private var earlier: [String] = []
     @ObservationIgnored private var observers: [NSObjectProtocol] = []
@@ -260,6 +260,7 @@ final class WatchVoiceRecorder: NSObject, AVAudioRecorderDelegate {
 
     func scenePhaseChanged(to newPhase: ScenePhase) {
         scene = newPhase
+        if newPhase == .background { micJustAllowed = false }
         guard case .recording(let since) = phase else { return }
         diag.scene(newPhase, at: Date().timeIntervalSince(since))
         // external: with the `audio` background mode a recording keeps running in the background, and watchOS treats

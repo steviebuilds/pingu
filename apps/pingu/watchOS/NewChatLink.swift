@@ -24,6 +24,10 @@ enum NewChatLink {
         return Request(record: record == "1" || record == "true")
     }
 
+    static func startsWhenInFront(recorderReady: Bool, micJustAllowed: Bool) -> Bool {
+        recorderReady && !micJustAllowed
+    }
+
     static func plan(_ request: Request, newChatRecording: Bool, recorderHasTake: Bool, threadOpen: Bool) -> Plan {
         if newChatRecording {
             return .newChat(closeThread: threadOpen, start: request.record && !recorderHasTake ? .resume : .none)

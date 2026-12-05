@@ -307,6 +307,7 @@ final class WatchStore {
 
     func openLink(_ url: URL) {
         guard let request = NewChatLink.parse(url) else { return }
+        linkStartPending = false
         let hasTake: Bool
         switch voice.phase {
         case .recording, .finished: hasTake = true
@@ -322,17 +323,24 @@ final class WatchStore {
         page = .newChat
         switch start {
         case .none: return
-        case .fresh: recordNewChat()
-        case .resume: Task { await voice.start() }
+        case .fresh: guard newChat.record() else { return }
+        case .resume: break
         }
-        linkStartPending = true
+        Task {
+            await voice.start()
+            linkStartPending = newChat.stage == .recording && linkStartsWhenInFront
+        }
     }
 
     func linkSceneActive() {
         guard linkStartPending else { return }
         linkStartPending = false
-        guard newChat.stage == .recording, voice.phase == .ready, !voice.micJustAllowed else { return }
+        guard newChat.stage == .recording, linkStartsWhenInFront else { return }
         Task { await voice.start() }
+    }
+
+    private var linkStartsWhenInFront: Bool {
+        NewChatLink.startsWhenInFront(recorderReady: voice.phase == .ready, micJustAllowed: voice.micJustAllowed)
     }
 
     func openNewChat() {

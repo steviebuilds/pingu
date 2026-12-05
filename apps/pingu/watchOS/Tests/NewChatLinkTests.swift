@@ -25,6 +25,13 @@ extension VoiceDeliveryTests {
         check("link while New chat records: shown, not restarted", plan(recording, take: true) == .newChat(closeThread: false, start: .none))
         check("link while New chat waits for the mic: starts it", plan(recording) == .newChat(closeThread: false, start: .resume))
 
+        check("link start held back until the app is in front: starts on return",
+              NewChatLink.startsWhenInFront(recorderReady: true, micJustAllowed: false))
+        check("link start right after Allow: waits for a tap, as a normal start does",
+              !NewChatLink.startsWhenInFront(recorderReady: true, micJustAllowed: true))
+        check("link start that recorded or failed: nothing to start on return",
+              !NewChatLink.startsWhenInFront(recorderReady: false, micJustAllowed: false))
+
         let outcomes: [(String, VoiceDelivery.Status)] = [("sent", .sent(threadID: "thr_new")), ("queued", .waitingForPhone),
                                                           ("failed", .failed("iPhone didn't take it")), ("sending", .sending)]
         for (name, status) in outcomes {
