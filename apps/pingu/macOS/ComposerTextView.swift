@@ -82,6 +82,7 @@ struct ComposerTextView: NSViewRepresentable {
         textView.textContainer?.widthTracksTextView = true
         textView.textContainer?.containerSize = NSSize(width: 0, height: CGFloat.greatestFiniteMagnitude)
         textView.string = text
+        context.coordinator.lastSynced = text
         textView.onPasteAttachments = { [weak coordinator = context.coordinator] attachments in
             coordinator?.parent.onPasteAttachments(attachments)
         }
@@ -110,9 +111,7 @@ struct ComposerTextView: NSViewRepresentable {
     func updateNSView(_ scrollView: NSScrollView, context: Context) {
         context.coordinator.parent = self
         guard let textView = context.coordinator.textView else { return }
-        if textView.string != text, !textView.hasMarkedText() {
-            context.coordinator.applyOutsideText(text, to: textView)
-        }
+        context.coordinator.sync(text, into: textView)
         if context.coordinator.lastFocusToken != focusToken {
             // A new composer takes the keyboard, unless its thread was opened from the keyboard in the list.
             let isNew = context.coordinator.lastFocusToken == .min
@@ -148,11 +147,30 @@ struct ComposerTextView: NSViewRepresentable {
         /// arrive is the saved draft being loaded, which Undo must not be able to remove.
         private var touched = false
 
+        var lastSynced = ""
+
         func textDidChange(_ notification: Notification) {
             guard let textView, !applyingOutsideText else { return }
             touched = true
+            lastSynced = textView.string
             parent.text = textView.string
             recalculateHeight()
+        }
+
+        #if DEBUG
+        var debugSyncs = 0
+        #endif
+
+        func sync(_ newText: String, into textView: NSTextView) {
+            #if DEBUG
+            debugSyncs += 1
+            #endif
+            switch ComposerTextSync.decide(binding: newText, lastSynced: lastSynced, shown: textView.string, hasMarkedText: textView.hasMarkedText()) {
+            case .leave: break
+            case .apply: applyOutsideText(newText, to: textView)
+            case .discardMarkedTextAndApply: applyOutsideText(newText, to: textView, discardingMarkedText: true)
+            }
+            if textView.string == newText { lastSynced = newText }
         }
 
         /// Puts text that changed outside the view (a capture's note, a cleared draft) into the text
@@ -160,9 +178,13 @@ struct ComposerTextView: NSViewRepresentable {
         /// string would throw the cursor to the end and leave Undo pointing at the wrong text. The selection
         /// stays on the same characters: it shifts by the edit when it's after it, and lands at the end
         /// of the new text when it was inside the replaced part (or the cursor sat where text was added).
-        func applyOutsideText(_ newText: String, to textView: NSTextView) {
+        func applyOutsideText(_ newText: String, to textView: NSTextView, discardingMarkedText: Bool = false) {
             applyingOutsideText = true
             defer { applyingOutsideText = false }
+            if discardingMarkedText {
+                textView.inputContext?.discardMarkedText()
+                textView.unmarkText()
+            }
             if !touched && textView.string.isEmpty {
                 // Loading the saved draft into a fresh composer: not an edit, so nothing to undo.
                 touched = true

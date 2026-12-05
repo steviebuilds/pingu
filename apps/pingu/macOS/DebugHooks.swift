@@ -1310,6 +1310,58 @@ enum DebugHooks {
             // The composer on screen sends its text, as the send button does.
             NotificationCenter.default.post(name: .pinguDebugComposerSend, object: nil)
         }
+        on("composerprobe") { json in
+            struct Step: Decodable { var at: Double; var op: String; var text: String? }
+            struct Probe: Decodable { var path: String; var seconds: Double; var steps: [Step] }
+            guard let probe = try? JSONDecoder().decode(Probe.self, from: Data(json.utf8)),
+                  let window = mainWindow, let textView = findComposer(in: window.contentView) else { return }
+            let coordinator = textView.delegate as? ComposerTextView.Coordinator
+            window.makeFirstResponder(textView)
+            textView.moveToEndOfDocument(nil)
+            let start = Date()
+            var samples: [[String: Any]] = []
+            var last = ""
+            @MainActor func sample(_ event: String) {
+                let binding = coordinator?.parent.text ?? "<no coordinator>"
+                let marked = textView.hasMarkedText()
+                let syncs = coordinator?.debugSyncs ?? -1
+                let key = "\(textView.string)|\(binding)|\(marked)|\(syncs)"
+                guard !event.isEmpty || key != last else { return }
+                last = key
+                samples.append(["ms": (Date().timeIntervalSince(start) * 10000).rounded() / 10, "event": event, "shown": textView.string,
+                                "binding": binding, "marked": marked, "markedRange": NSStringFromRange(textView.markedRange()),
+                                "syncs": syncs, "toast": store.toast ?? ""])
+            }
+            sample("start")
+            for step in probe.steps {
+                DispatchQueue.main.asyncAfter(deadline: .now() + step.at) {
+                    MainActor.assumeIsolated {
+                        let text = step.text ?? ""
+                        let none = NSRange(location: NSNotFound, length: 0)
+                        switch step.op {
+                        case "mark": textView.setMarkedText(text, selectedRange: NSRange(location: (text as NSString).length, length: 0), replacementRange: none)
+                        case "commit": textView.insertText(text, replacementRange: none)
+                        case "return": textView.doCommand(by: #selector(NSResponder.insertNewline(_:)))
+                        case "send": NotificationCenter.default.post(name: .pinguDebugComposerSend, object: nil)
+                        default: break
+                        }
+                        sample("\(step.op) \(text)")
+                    }
+                }
+            }
+            let timer = Timer(timeInterval: 0.005, repeats: true) { timer in
+                MainActor.assumeIsolated {
+                    sample("")
+                    guard Date().timeIntervalSince(start) >= probe.seconds else { return }
+                    timer.invalidate()
+                    sample("end")
+                    if let data = try? JSONSerialization.data(withJSONObject: samples, options: [.prettyPrinted]) {
+                        try? data.write(to: URL(fileURLWithPath: probe.path))
+                    }
+                }
+            }
+            RunLoop.main.add(timer, forMode: .common)
+        }
         on("composerstate") { path in
             // What the composer shows, what the store holds and what is in the drafts file.
             let shown = mainWindow.flatMap { findComposer(in: $0.contentView)?.string }

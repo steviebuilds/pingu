@@ -177,6 +177,15 @@ enum DebugSnapshots {
             if images.indices.contains(index) { ImagePreviewer.current?.open(images[index]) }
         case "pasteimage", "pastefile", "pastetext": fields.merge(fillPasteboard(name)) { $1 }
         case "paste": fields.merge(paste()) { $1 }
+        case "mark":
+            let field = composerField
+            if field?.isFirstResponder == false { field?.becomeFirstResponder() }
+            (field as? UITextInput)?.setMarkedText(argument, selectedRange: NSRange(location: (argument as NSString).length, length: 0))
+            fields["composer"] = composerState
+        case "composersend":
+            NotificationCenter.default.post(name: .pinguDebugComposerSend, object: nil)
+            fields["composer"] = composerState
+        case "composer": fields["composer"] = composerState
         case "shot": snapshot(argument)
         case "shotall": snapshot(argument, allWindows: true)
         case "scrollers":
@@ -409,6 +418,16 @@ enum DebugSnapshots {
             "mode": field.textInputMode?.primaryLanguage ?? "none",
             "activeModes": UITextInputMode.activeInputModes.compactMap(\.primaryLanguage),
         ]
+    }
+
+    private static var composerField: UIView? {
+        keyWindow.flatMap { window in views(in: window).first { ($0 as? UITextView)?.pasteDelegate is ComposerPasteDelegate } }
+    }
+
+    private static var composerState: [String: Any] {
+        let field = composerField
+        let text = (field as? UITextView)?.text ?? "<no composer>"
+        return ["text": text, "marked": (field as? UITextInput)?.markedTextRange != nil, "focused": field?.isFirstResponder ?? false]
     }
 
     private static var keyWindow: UIWindow? {
