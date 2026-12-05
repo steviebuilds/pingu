@@ -62,6 +62,9 @@ struct PinguWatchApp: App {
             .environment(store)
             .tint(.brand)
             .onOpenURL { store.openLink($0) }
+            #if DEBUG
+            .overlay { if WidgetPreviewHost.enabled { WidgetPreviewHost().ignoresSafeArea() } }
+            #endif
         }
         .onChange(of: scenePhase, initial: true) { _, phase in
             // The only automatic fetch: the first time the app is in front, and each return from the background (not

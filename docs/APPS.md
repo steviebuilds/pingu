@@ -6,7 +6,7 @@ Pingu's apps are SwiftUI apps for macOS, iOS and watchOS in `apps/pingu/`. There
 |---|---|
 | Mac | Threads by bot, Inbox, Routines, question cards, attachments, voice notes, reactions, and a capture shortcut for sending a window or screenshot. While you use it, iPhone alerts are held so you're not notified twice. |
 | iPhone | The same, plus push notifications. A question's options appear as buttons on its notification, so you can answer without opening the app. |
-| Apple Watch | The lead bot's thread and the Inbox at a glance, voice replies. It talks only to the iPhone app, never to the server. |
+| Apple Watch | The lead bot's thread and the Inbox at a glance, voice replies, and a New chat page that starts a lead-bot chat by voice. A watch-face button (and a Control Center control) opens New chat already recording. It talks only to the iPhone app, never to the server. |
 
 The apps need macOS 26, iOS 26 and watchOS 26, and Xcode with those SDKs. Builds happen on a Mac; the host can be Linux.
 
@@ -22,7 +22,7 @@ PINGU_APPLE_TEAM_ID=ABCDE12345 PINGU_BUNDLE_PREFIX=com.example.alex \
 | Key | Meaning |
 |---|---|
 | `PINGU_APPLE_TEAM_ID` | Your 10-character team ID from developer.apple.com. Empty builds unsigned or for the simulator only. |
-| `PINGU_BUNDLE_PREFIX` | Required. The Mac app is `<prefix>.pingu`, the iPhone app `<prefix>.pingu.ios`, the watch app `<prefix>.pingu.ios.watchkitapp`. |
+| `PINGU_BUNDLE_PREFIX` | Required. The Mac app is `<prefix>.pingu`, the iPhone app `<prefix>.pingu.ios`, the watch app `<prefix>.pingu.ios.watchkitapp` and its watch-face widgets `<prefix>.pingu.ios.watchkitapp.widgets`. |
 | `PINGU_DEFAULT_SERVER_URL` | The server the app uses until you change it in Settings. Empty: it asks on first launch. |
 | `PINGU_COPYRIGHT` | Shown in the Mac app's About window. |
 
