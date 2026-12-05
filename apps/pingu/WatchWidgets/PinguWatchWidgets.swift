@@ -1,4 +1,3 @@
-import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -6,7 +5,6 @@ import WidgetKit
 struct PinguWatchWidgets: WidgetBundle {
     var body: some Widget {
         NewChatWidget()
-        NewChatControl()
     }
 }
 
@@ -25,18 +23,6 @@ struct NewChatWidget: Widget {
     #else
     static let name = "New chat"
     #endif
-}
-
-struct NewChatControl: ControlWidget {
-    var body: some ControlWidgetConfiguration {
-        StaticControlConfiguration(kind: "NewChatControl") {
-            ControlWidgetButton(action: OpenURLIntent(NewChatLink.url)) {
-                Label("New chat", systemImage: "mic.fill")
-            }
-        }
-        .displayName(LocalizedStringResource(stringLiteral: NewChatWidget.name))
-        .description("Start a chat with your Chief of Staff by voice.")
-    }
 }
 
 private struct NewChatEntryView: View {

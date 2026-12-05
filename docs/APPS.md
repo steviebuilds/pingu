@@ -6,7 +6,7 @@ Pingu's apps are SwiftUI apps for macOS, iOS and watchOS in `apps/pingu/`. There
 |---|---|
 | Mac | Threads by bot, Inbox, Routines, question cards, attachments, voice notes, reactions, and a capture shortcut for sending a window or screenshot. While you use it, iPhone alerts are held so you're not notified twice. |
 | iPhone | The same, plus push notifications. A question's options appear as buttons on its notification, so you can answer without opening the app. |
-| Apple Watch | The lead bot's thread and the Inbox at a glance, voice replies, and a New chat page that starts a lead-bot chat by voice. A watch-face button (and a Control Center control) opens New chat already recording. It talks only to the iPhone app, never to the server. |
+| Apple Watch | The lead bot's thread and the Inbox at a glance, voice replies, and a New chat page that starts a lead-bot chat by voice. A watch-face button opens New chat already recording. It talks only to the iPhone app, never to the server. |
 
 The apps need macOS 26, iOS 26 and watchOS 26, and Xcode with those SDKs. Builds happen on a Mac; the host can be Linux.
 

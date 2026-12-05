@@ -121,7 +121,7 @@ targets:
       configs:
         Debug:
           ASSETCATALOG_COMPILER_APPICON_NAME: AppIconTest
-  # The watch-face button and control: one tap opens New chat recording (pingu://new-chat?record=1, NewChatLink.swift).
+  # The watch-face button: one tap opens New chat recording (pingu://new-chat?record=1, NewChatLink.swift).
   # Static, so no App Group; embedded in PinguWatch, and the DEBUG app shows its views with -PinguWatchWidgetPreview YES.
   PinguWatchWidgets:
     type: app-extension

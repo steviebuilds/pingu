@@ -6,7 +6,7 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 ### Added
 
-- **Watch-face button:** a WidgetKit accessory widget (circular, corner, inline and rectangular, so the Smart Stack too) and a Control Center control. One tap opens the watch app on New chat with recording running (`pingu://new-chat?record=1`). A take already recording in a thread is never moved or dropped.
+- **Watch-face button:** a WidgetKit accessory widget (circular, corner, inline and rectangular, so the Smart Stack too). One tap opens the watch app on New chat with recording running (`pingu://new-chat?record=1`). A take already recording in a thread is never moved or dropped.
 
 ## 0.1.0 - 2026-12-01
 
