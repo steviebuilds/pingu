@@ -10,22 +10,25 @@
 # - Needs Linux with cgroups v2 and systemd-run (a systemd --user session).
 # - --server is for long-running servers (next start): same scope and caps, but no lock and no
 #   .who file, so a server doesn't block queued builds.
+# - --lane NAME queues on its own lock: hours-long batch jobs (photos-compress) use --lane bulk so they never
+#   hold up builds and renders; the memory cap still applies to each job.
 set -euo pipefail
-mem=6G; name=heavy; server=0
+mem=6G; name=heavy; server=0; lane=
 while [ $# -gt 0 ]; do
   case $1 in
     --server) server=1; shift ;;
     --mem) mem=$2; shift 2 ;;
     --name) name=$2; shift 2 ;;
+    --lane) lane=$2; shift 2 ;;
     --) shift; break ;;
     *) break ;;
   esac
 done
-[ $# -gt 0 ] || { echo "usage: heavy [--server] [--mem 6G] [--name label] -- <command...>" >&2; exit 2; }
+[ $# -gt 0 ] || { echo "usage: heavy [--server] [--mem 6G] [--name label] [--lane bulk] -- <command...>" >&2; exit 2; }
 gb=${mem%[Gg]}
 if ! [[ $gb =~ ^[0-9]+$ ]] || [ "$gb" -gt 9 ]; then echo "heavy: --mem must be whole GB, at most 9G" >&2; exit 2; fi
 if [ "$server" -eq 0 ] && [ -z "${PINGU_HEAVY_LOCKED:-}" ]; then
-  lock=${XDG_RUNTIME_DIR:-/tmp}/pingu-heavy.lock
+  lock=${XDG_RUNTIME_DIR:-/tmp}/pingu-heavy${lane:+-$lane}.lock
   exec 9>"$lock"
   if ! flock -n 9; then
     echo "heavy: another heavy job is running ($(cat "$lock.who" 2>/dev/null || echo unknown)); queued" >&2
