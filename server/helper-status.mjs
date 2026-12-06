@@ -34,11 +34,17 @@ export class HelperTracker {
   }
 
   find(id, taskId) {
-    return this.items.find((i) => (id && i.id === id) || (taskId && i.taskId === taskId));
+    return (id && this.items.find((i) => i.id === id)) || (taskId && this.items.find((i) => i.taskId === taskId)) || undefined;
+  }
+
+  abandon() {
+    let changed = false;
+    for (const item of this.items) changed = this.finish(item, true) || changed;
+    if (changed) this.onChange();
   }
 
   add(item) {
-    this.items.push({ state: 'running', startedAt: this.now(), endedAt: null, taskId: null, seenInList: false, ...item });
+    this.items.push({ state: 'running', startedAt: this.now(), endedAt: null, taskId: null, ...item });
   }
 
   finish(item, failed) {
@@ -88,15 +94,17 @@ export class HelperTracker {
 
   onTaskStarted(event) {
     const kind = KINDS[event.task_type];
-    if (!kind || event.owned_by_subagent || event.parent_task_id) return false;
-    let item = this.find(event.tool_use_id, event.task_id);
+    if (!kind || event.owned_by_subagent || event.parent_task_id || event.ambient) return false;
+    if (kind === 'shell' && event.is_backgrounded === false) return false;
     let changed = false;
+    let item = event.tool_use_id ? this.items.find((i) => i.id === event.tool_use_id) : undefined;
     if (!item) {
       this.add({ id: event.tool_use_id || event.task_id, description: cut(event.description) || kind, kind, background: event.is_backgrounded !== false });
       item = this.items.at(-1);
       changed = true;
     }
-    if (!item.taskId) item.taskId = event.task_id;
+    for (const other of this.items) if (other !== item && other.taskId === event.task_id) other.taskId = null;
+    item.taskId = event.task_id;
     if (typeof event.is_backgrounded === 'boolean' && item.background !== event.is_backgrounded) {
       item.background = event.is_backgrounded;
       changed = true;
@@ -105,31 +113,23 @@ export class HelperTracker {
   }
 
   onTaskEnd(event, status) {
-    if (!status || status === 'running' || status === 'pending') return false;
     const item = this.find(event.tool_use_id, event.task_id);
-    return item ? this.finish(item, FAILED.has(String(status).toLowerCase())) : false;
+    if (!item) return false;
+    let changed = false;
+    if (event.patch?.is_backgrounded === true && !item.background) {
+      item.background = true;
+      changed = true;
+    }
+    if (status && status !== 'running' && status !== 'pending') changed = this.finish(item, FAILED.has(String(status).toLowerCase())) || changed;
+    return changed;
   }
 
   onTaskList(event) {
     const tasks = Array.isArray(event.tasks) ? event.tasks : [];
+    const listed = new Set(tasks.filter((t) => t && typeof t === 'object' && t.task_id).map((t) => t.task_id));
     let changed = false;
-    const listed = new Set();
-    for (const task of tasks) {
-      const kind = KINDS[task.task_type];
-      if (!kind || !task.task_id) continue;
-      listed.add(task.task_id);
-      let item = this.find(null, task.task_id);
-      if (!item) item = this.items.find((i) => i.state === 'running' && i.background && !i.taskId && i.kind === kind && i.description === cut(task.description));
-      if (!item) {
-        this.add({ id: task.task_id, description: cut(task.description) || kind, kind, background: true });
-        item = this.items.at(-1);
-        changed = true;
-      }
-      item.taskId = task.task_id;
-      item.seenInList = true;
-    }
     for (const item of this.items) {
-      if (item.state === 'running' && item.background && item.seenInList && item.taskId && !listed.has(item.taskId)) changed = this.finish(item, false) || changed;
+      if (item.state === 'running' && item.background && item.taskId && !listed.has(item.taskId)) changed = this.finish(item, false) || changed;
     }
     return changed;
   }

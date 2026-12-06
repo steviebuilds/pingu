@@ -129,7 +129,7 @@ describe('the tracker on the CLI\'s event shapes', () => {
     assert.equal(t.snapshot().items.length, 2);
   });
 
-  test('a task only the list knows becomes an item; a launch error fails a background agent; subagent events are ignored', () => {
+  test('a task only the list knows adds nothing; a launch error fails a background agent; subagent events are ignored', () => {
     const t = new HelperTracker({ now: clock() });
     t.handle({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'q', task_type: 'local_agent', description: 'from list' }] });
     t.handle(agent('r', { description: 'bad launch', run_in_background: true }));
@@ -138,13 +138,72 @@ describe('the tracker on the CLI\'s event shapes', () => {
     assert.deepEqual(t.snapshot(true), {
       waiting: true,
       items: [
-        { id: 'q', description: 'from list', kind: 'agent', background: true, state: 'running', startedAt: '2026-12-06T10:00:00.000Z', endedAt: null },
-        { id: 'r', description: 'bad launch', kind: 'agent', background: true, state: 'failed', startedAt: '2026-12-06T10:00:01.000Z', endedAt: '2026-12-06T10:00:02.000Z' },
+        { id: 'r', description: 'bad launch', kind: 'agent', background: true, state: 'failed', startedAt: '2026-12-06T10:00:00.000Z', endedAt: '2026-12-06T10:00:01.000Z' },
       ],
     });
   });
 
   test('no helpers, no snapshot', () => {
     assert.equal(new HelperTracker().snapshot(true), null);
+  });
+
+  const bgAgent = (id, description) => ({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id, name: 'Agent', input: { description, prompt: 'x', run_in_background: true } }] } });
+  const list = (...tasks) => ({ type: 'system', subtype: 'background_tasks_changed', tasks });
+  const started = (task_id, tool_use_id, description, extra = {}) => ({ type: 'system', subtype: 'task_started', task_id, tool_use_id, task_type: 'local_agent', is_backgrounded: true, description, ...extra });
+  const states = (t) => t.snapshot()?.items.map((i) => `${i.id}:${i.state}`) ?? [];
+
+  test('a subagent\'s own background shell, listed with parent_task_id, adds no item', () => {
+    const t = new HelperTracker();
+    t.handle(bgAgent('toolu_A', 'builder'));
+    t.handle(list({ task_id: 'tA', task_type: 'local_agent', description: 'builder' }));
+    t.handle(started('tA', 'toolu_A', 'builder'));
+    t.handle(list({ task_id: 'tA', task_type: 'local_agent', description: 'builder' }, { task_id: 'bsub', task_type: 'local_bash', description: 'npm run dev', parent_task_id: 'tA' }));
+    assert.deepEqual(states(t), ['toolu_A:running']);
+  });
+
+  test('an ambient task adds no item', () => {
+    const t = new HelperTracker();
+    t.handle(list({ task_id: 'w1', task_type: 'local_bash', description: 'watcher', ambient: true }));
+    assert.equal(t.snapshot(), null);
+  });
+
+  test('a main-thread foreground Bash that the CLI registers as a task is not a helper', () => {
+    const t = new HelperTracker();
+    t.handle({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_B', name: 'Bash', input: { command: 'bin/heavy -- npm test', description: 'Run tests' } }] } });
+    t.handle(started('b1', 'toolu_B', 'Run tests', { task_type: 'local_bash', is_backgrounded: false }));
+    assert.equal(t.snapshot(), null);
+  });
+
+  test('two background agents with the same description, listed out of launch order, end independently', () => {
+    const t = new HelperTracker();
+    t.handle({ type: 'assistant', parent_tool_use_id: null, message: { content: [bgAgent('toolu_A', 'critic').message.content[0], bgAgent('toolu_B', 'critic').message.content[0]] } });
+    t.handle(list({ task_id: 'tB', task_type: 'local_agent', description: 'critic' }));
+    t.handle(started('tB', 'toolu_B', 'critic'));
+    t.handle(list({ task_id: 'tB', task_type: 'local_agent', description: 'critic' }, { task_id: 'tA', task_type: 'local_agent', description: 'critic' }));
+    t.handle(started('tA', 'toolu_A', 'critic'));
+    t.handle({ type: 'system', subtype: 'task_updated', task_id: 'tA', patch: { status: 'completed' } });
+    assert.deepEqual(states(t), ['toolu_A:done', 'toolu_B:running']);
+  });
+
+  test('handle() never throws on a malformed task list', () => {
+    const t = new HelperTracker();
+    assert.doesNotThrow(() => t.handle(list(null)));
+  });
+
+  test('a foreground agent moved to the background keeps running until its task ends', () => {
+    const t = new HelperTracker();
+    t.handle({ type: 'assistant', parent_tool_use_id: null, message: { content: [{ type: 'tool_use', id: 'toolu_F', name: 'Agent', input: { description: 'slow', prompt: 'x' } }] } });
+    t.handle(started('tF', 'toolu_F', 'slow', { is_backgrounded: false }));
+    t.handle({ type: 'system', subtype: 'task_updated', task_id: 'tF', patch: { is_backgrounded: true } });
+    assert.equal(t.snapshot().items[0].background, true);
+    t.handle({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 'toolu_F', content: 'moved' }] }, parent_tool_use_id: null });
+    assert.deepEqual(states(t), ['toolu_F:running']);
+  });
+
+  test('abandon() fails the running items of a replaced process', () => {
+    const t = new HelperTracker();
+    t.handle(bgAgent('toolu_A', 'one'));
+    t.abandon();
+    assert.deepEqual(states(t), ['toolu_A:failed']);
   });
 });

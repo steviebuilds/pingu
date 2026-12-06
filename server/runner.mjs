@@ -342,7 +342,11 @@ export class Runner {
       run.helperTimer = null;
       if (run.helperEnded) return;
       run.helperAt = Date.now();
-      this.emitThread(threadId);
+      try {
+        this.emitThread(threadId);
+      } catch (error) {
+        console.error('pingu: helper status emit failed', error);
+      }
     }, wait);
   }
 
@@ -801,6 +805,8 @@ export class Runner {
       if (reactions === undefined) reactions = this.reactionNote(threadId);
       const reactionsNow = batch[0] === message ? reactions : null; // like the held reports: only the original first prompt
       const stream = this.translator(threadId, current.model, account.name);
+      run.helpers.abandon();
+      this.refreshHelpers(threadId, run);
       if (compactNote) stream.activityIds.push(compactNote); // a drain turn that ends NO_REPLY takes it away too
       stream.activityIds.push(...limitNotes);
       run.stream = stream;
@@ -844,9 +850,13 @@ export class Runner {
           // none of that is ours to show.
           if (session?.ended && !session.deferring) return;
           stream.handle(event);
-          run.helpers.handle(event);
           if (session) this.onLiveEvent(ctx, event);
-          this.refreshHelpers(threadId, run);
+          try {
+            run.helpers.handle(event);
+            this.refreshHelpers(threadId, run);
+          } catch (error) {
+            console.error('pingu: helper tracker error', error);
+          }
         },
       });
       if (reactionsNow) this.markNoteDelivered(threadId, reactionsNow);
@@ -1837,7 +1847,8 @@ export class Runner {
     clearTimeout(this.memTimer);
     clearTimeout(this.pauseTimer);
     clearInterval(this.stallTimer);
-    for (const run of this.active.values()) {
+    for (const [id, run] of this.active) {
+      this.clearHelpers(id, run);
       run.deleted = true;
       run.handle?.kill();
     }
