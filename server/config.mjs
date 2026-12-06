@@ -110,8 +110,8 @@ export function runCaps(config, env = process.env) {
   const fileEnv = config.dataDir ? readEnvFileCached(configFileFor(config.dataDir)) : {};
   const pick = (key, fallback) => validCap(env[key]) ?? validCap(fileEnv[key]) ?? fallback;
   return {
-    maxRuns: pick('PINGU_MAX_RUNS', config.maxRuns),
-    maxRunsPerBot: pick('PINGU_MAX_RUNS_PER_BOT', config.maxRunsPerBot ?? 4),
+    maxRuns: pick('PINGU_MAX_RUNS', validCap(config.maxRuns) ?? 6),
+    maxRunsPerBot: pick('PINGU_MAX_RUNS_PER_BOT', validCap(config.maxRunsPerBot) ?? 4),
   };
 }
 
