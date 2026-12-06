@@ -742,26 +742,28 @@ export function createPingu(config) {
     [
       'POST',
       /^\/api\/artifacts\/([^/]+)\/chat$/,
-      ({ params, body }) =>
-        artifactCall(() => {
-          const { artifact } = artifacts.get(params[0]);
-          let thread = artifact.chatThreadId ? store.getThread(artifact.chatThreadId) : undefined;
-          let message;
-          if (thread) {
-            message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
-          } else {
-            thread = createThread({ bot: artifact.bot, text: body.text, title: artifact.title, attachments: body.attachments, source: OWNER_SOURCE }, { artifactId: artifact.id });
-            try {
-              message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
-            } catch (error) {
-              runner.removeThread(thread.id);
-              throw error;
-            }
-            artifacts.setChatThread(artifact.id, thread.id);
-          }
-          runner.enqueue(thread.id);
-          return [201, { thread: publicThread(store.getThread(thread.id)), message }];
-        }),
+      async ({ params, body }) => {
+        const { artifact } = artifactCall(() => artifacts.get(params[0]));
+        const { text, attachments } = body;
+        if (typeof text !== 'string') throw new HttpError(400, 'text is required');
+        if (attachments !== undefined && !Array.isArray(attachments)) throw new HttpError(400, 'attachments must be an array');
+        if (!text.trim() && !attachments?.length) throw new HttpError(400, 'text is required');
+        let thread = artifact.chatThreadId ? store.getThread(artifact.chatThreadId) : undefined;
+        const created = !thread;
+        if (created) {
+          thread = createThread({ bot: artifact.bot, text, title: artifact.title, attachments, source: OWNER_SOURCE }, { artifactId: artifact.id });
+          artifactCall(() => artifacts.setChatThread(artifact.id, thread.id));
+        }
+        let message;
+        try {
+          message = await addUserMessage(thread.id, { text, attachments, source: OWNER_SOURCE });
+        } catch (error) {
+          if (created) runner.removeThread(thread.id);
+          throw error;
+        }
+        runner.enqueue(thread.id);
+        return [201, { thread: publicThread(store.getThread(thread.id)), message }];
+      },
     ],
     [
       'POST',

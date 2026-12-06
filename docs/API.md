@@ -1149,7 +1149,8 @@ The last 200 versions of each artifact are kept.
 ### Edits made to the file
 
 The server watches the directory of each artifact file (debounced to about 300 ms) and re-checks the file's sha on
-every read. A file whose content differs from the stored sha becomes a new version with `updatedBy: "file"` and sends
+every read; a watcher is re-armed when its folder is deleted, replaced or recreated (retrying with a growing delay while the
+folder is missing). A file whose content differs from the stored sha becomes a new version with `updatedBy: "file"` and sends
 `artifact.updated`. The server's own writes are not counted again. A file that has been deleted leaves the last version
 readable; the next `PUT` recreates it.
 
@@ -1158,11 +1159,14 @@ readable; the next `PUT` recreates it.
 `POST /api/artifacts/:id/chat` with `{ text, attachments? }` posts into the artifact's side-chat thread, like
 `POST /api/threads/:id/messages`. The first call creates the thread (bot = the artifact's bot, title = the artifact's
 title, source `steve`, `artifactId` set) and stores its id as `chatThreadId`; later calls reuse it (a new one is made if the thread
-was deleted). It answers `201 { thread, message }`. Such a thread is an ordinary thread in its bot's list, with
+was deleted). It answers `201 { thread, message }` (`message` is the stored user message, as from `POST /api/threads/:id/messages`);
+`text` that is missing or blank with no attachments is 400, a bad attachment is 4xx, and nothing is created in either case. Such a thread is an ordinary thread in its bot's list, with
 `artifactId` set. At the top of every prompt of a run on it the bot gets the document: title, id, absolute path,
 current version and the content (first 60 000 characters, then `(cut short)`) between `<artifact id="…" version="N">` and
 `</artifact>`, with any such tag inside the document defused, followed by how to change it (edit the file, or
-`pingu-artifact write <id> --base N < file`). The content is re-read for every turn.
+`pingu-artifact write <id> --base N < file`) and a reminder that the file can be Read at its path. When the content was cut, the
+bot is told to Read the whole file before changing anything and never to write back from the inline copy. The content is
+re-read for every turn.
 
 ### Events and the tool
 
@@ -1171,7 +1175,10 @@ side-chat change and a create; `artifact.deleted` (`{ id }`) when one is unregis
 open in step: with no unsaved edits, reload the content; otherwise the next save merges.
 
 `bin/pingu-artifact` (`list`, `show`, `create`, `write`, `path`; exit codes 0 ok, 1 failed, 2 usage, 3 conflict, 4 no
-such artifact) talks to the localhost API; see its header comment.
+such artifact) talks to the localhost API; see its header comment. `write <id> --base N < file` requires `--base`, the
+version the content was edited from (exit 2 without it), so a blind overwrite is not possible: a stale base is merged or
+refused (exit 3) like any `PUT`. `show <id>` prints the Markdown on stdout and `version N` on stderr; `show <id> --json`
+prints `{ artifact, content }` with `artifact.version`.
 
 ## Implementation notes (server 1.0.0)
 

@@ -8,6 +8,8 @@ import { OWNER_SOURCE } from './thread-rules.mjs';
 
 export const MAX_VERSIONS = 200;
 const WATCH_DEBOUNCE_MS = 300;
+const WATCH_RETRY_MS = 500;
+const WATCH_RETRY_MAX_MS = 30_000;
 const ID = /^[a-z0-9-]{1,60}$/;
 const BY = new RegExp(`^(${OWNER_SOURCE}|bot:[a-z0-9-]+)$`);
 export const validBy = (by) => typeof by === 'string' && BY.test(by);
@@ -222,7 +224,9 @@ export class Artifacts {
       next = result;
       merged = true;
     }
-    writeAtomic(this.resolvePath(row.path), next);
+    const abs = this.resolvePath(row.path);
+    writeAtomic(abs, next);
+    this.watchDir(abs);
     const updated = this.store.addArtifactVersion(id, { content: next, sha: sha256(next), by: by ?? OWNER_SOURCE }, MAX_VERSIONS);
     this.emitUpdated(updated, next);
     return { artifact: shown(updated, next), content: next, merged };
@@ -272,20 +276,62 @@ export class Artifacts {
 
   watchDir(abs) {
     const dir = dirname(abs);
-    if (this.closed || this.watchers.has(dir)) return;
+    if (this.closed) return;
+    const existing = this.watchers.get(dir);
+    if (existing) {
+      if (!existing.watcher) this.rearm(dir, existing);
+      return;
+    }
+    const entry = { timer: null, watcher: null, ino: null, retry: null, delay: WATCH_RETRY_MS };
+    this.watchers.set(dir, entry);
+    this.arm(dir, entry);
+  }
+
+  arm(dir, entry) {
+    if (this.closed || this.watchers.get(dir) !== entry) return;
+    entry.watcher?.close();
+    entry.watcher = null;
     try {
-      const entry = { timer: null, watcher: null };
-      entry.watcher = watch(dir, { persistent: false }, (_event, filename) => this.touched(dir, entry, filename));
-      entry.watcher.on('error', () => this.unwatchDir(dir));
-      this.watchers.set(dir, entry);
-    } catch {}
+      entry.ino = statSync(dir).ino;
+      entry.watcher = watch(dir, { persistent: false }, (event, filename) => {
+        if (event === 'rename' && (filename === basename(dir) || this.moved(dir, entry))) this.rearm(dir, entry);
+        else this.touched(dir, entry, filename);
+      });
+      entry.watcher.on('error', () => this.rearm(dir, entry));
+      entry.delay = WATCH_RETRY_MS;
+    } catch {
+      entry.watcher?.close();
+      entry.watcher = null;
+      this.scheduleRetry(dir, entry);
+    }
+  }
+
+  moved(dir, entry) {
+    try {
+      return statSync(dir).ino !== entry.ino;
+    } catch {
+      return true;
+    }
+  }
+
+  rearm(dir, entry) {
+    this.arm(dir, entry);
+    if (entry.watcher) this.touched(dir, entry, null);
+  }
+
+  scheduleRetry(dir, entry) {
+    clearTimeout(entry.retry);
+    entry.retry = setTimeout(() => this.rearm(dir, entry), entry.delay);
+    entry.retry.unref();
+    entry.delay = Math.min(entry.delay * 2, WATCH_RETRY_MAX_MS);
   }
 
   unwatchDir(dir) {
     const entry = this.watchers.get(dir);
     if (!entry) return;
     clearTimeout(entry.timer);
-    entry.watcher.close();
+    clearTimeout(entry.retry);
+    entry.watcher?.close();
     this.watchers.delete(dir);
   }
 

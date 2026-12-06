@@ -1841,12 +1841,15 @@ export function artifactBlock({ row, content, abs }, owner = DEFAULT_OWNER_NAME)
   const safe = neutralizeTag(content, 'artifact');
   const cut = safe.length > ARTIFACT_LIMIT;
   const title = neutralizeTag(row.title.replace(/\s+/g, ' '), 'artifact');
+  const how = cut
+    ? `The content above is cut short: Read the whole file at ${abs} before changing anything, and never write back from the inline copy. To change it, edit that file directly or, after reading it in full, run \`pingu-artifact write ${row.id} --base ${row.version} < file\`. Keep it Markdown.`
+    : `To change it, edit the file at ${abs} directly or run \`pingu-artifact write ${row.id} --base ${row.version} < file\`. Keep it Markdown. You can Read the file at that path for the current text.`;
   return [
     `Artifact "${title}" (id ${row.id}) is at ${abs}, version ${row.version}. Its current content:`,
     `<artifact id="${row.id}" version="${row.version}">`,
     `${cut ? safe.slice(0, ARTIFACT_LIMIT) : safe}${cut ? '\n(cut short)' : ''}`,
     '</artifact>',
-    `This conversation is ${owner}'s side chat on this document. To change it, edit the file at ${abs} directly or run \`pingu-artifact write ${row.id} --base ${row.version} < file\`. Keep it Markdown.`,
+    `This conversation is ${owner}'s side chat on this document. ${how}`,
   ].join('\n');
 }
 

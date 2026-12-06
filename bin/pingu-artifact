@@ -2,15 +2,15 @@
 // Reads and writes Pingu artifacts (versioned Markdown documents; /api/artifacts on localhost).
 //
 //   pingu-artifact list [--json]
-//   pingu-artifact show <id> [--json]                          prints the content; --json prints { artifact, content }
+//   pingu-artifact show <id> [--json]                          prints the content (the version goes to stderr as `version N`); --json prints { artifact, content }
 //   pingu-artifact create --title T [--id ID] [--path REL] [--bot BOT] [< content]
-//   pingu-artifact write <id> [--base N] < content
+//   pingu-artifact write <id> --base N < content
 //   pingu-artifact path <id>                                   the document's absolute file path
 //
 // A document is a Markdown file in the data dir (its --path, default artifacts/<id>.md); the server keeps its history.
-// create with an existing --path and nothing on stdin registers that file where it is. write without --base reads the
-// current version first and writes on top of it; with --base N and a newer document the server merges the two edits
-// line by line, or refuses when they touch the same lines (exit 3, the current version number on stderr). A bot can also
+// create with an existing --path and nothing on stdin registers that file where it is. write needs --base N, the version
+// the content was edited from (read it with show or path first); when the document has moved on, the server merges the
+// two edits line by line, or refuses when they touch the same lines (exit 3, the current version number on stderr). A bot can also
 // edit the file directly: the server notices and records it as a new version. Inside a run the writer is bot:$PINGU_BOT.
 // write prints the new version number, followed by " merged" when the server merged it with a newer version.
 // Exit codes: 0 ok, 1 failed, 2 bad usage, 3 conflict, 4 no such artifact.
@@ -21,7 +21,7 @@ const USAGE = [
   'usage: pingu-artifact list [--json]',
   '       pingu-artifact show <id> [--json]',
   '       pingu-artifact create --title T [--id ID] [--path REL] [--bot BOT] [< content]',
-  '       pingu-artifact write <id> [--base N] < content',
+  '       pingu-artifact write <id> --base N < content',
   '       pingu-artifact path <id>',
 ].join('\n');
 
@@ -57,6 +57,7 @@ if (positional.length !== (needsId ? 1 : 0)) fail(USAGE, 2);
 const id = positional[0];
 if (command === 'create' && !options.title?.trim()) fail('--title is required', 2);
 let base;
+if (command === 'write' && options.base === undefined) fail('write needs --base N, the version you edited from (pingu-artifact show <id> prints it on stderr)', 2);
 if (options.base !== undefined) {
   if (!/^[1-9]\d*$/.test(options.base)) fail('--base must be a version number', 2);
   base = Number(options.base);
@@ -115,7 +116,10 @@ async function main() {
   } else if (command === 'show') {
     const data = check(await request('GET', path()));
     if (options.json) console.log(JSON.stringify(data, null, 2));
-    else process.stdout.write(data.content);
+    else {
+      process.stdout.write(data.content);
+      console.error(`version ${data.artifact.version}`);
+    }
   } else if (command === 'path') {
     const { artifact } = check(await request('GET', path()));
     console.log(artifact.absPath);
@@ -127,7 +131,6 @@ async function main() {
   } else {
     if (process.stdin.isTTY) fail('pipe the new content on stdin', 2);
     const content = await readStdin();
-    if (base === undefined) base = check(await request('GET', path())).artifact.version;
     const res = await request('PUT', path(), { content, baseVersion: base, by });
     if (res.status === 409 && res.data?.error === 'conflict') {
       console.error(`pingu-artifact: ${id} changed since version ${base} and the edits overlap; nothing written. Current version: ${res.data.artifact.version}`);
