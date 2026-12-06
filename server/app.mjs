@@ -1189,7 +1189,8 @@ export function createPingu(config) {
         const match = url.pathname.match(pattern);
         if (!match) continue;
         if (req.method !== method) continue;
-        const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {};
+        const jsonBody = method === 'POST' || method === 'PATCH' || (method === 'PUT' && !url.pathname.startsWith('/api/uploads/'));
+        const body = jsonBody ? await readBody(req) : {};
         const out = await handler({ params: match.slice(1), query: url.searchParams, body, auth, req });
         if (out instanceof Raw) {
           res.writeHead(out.status, out.headers);
