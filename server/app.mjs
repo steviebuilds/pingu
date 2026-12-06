@@ -1,11 +1,11 @@
 // HTTP API (see API.md): routes, Tailscale/localhost auth and the SSE event stream.
 import { EventEmitter } from 'node:events';
-import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs';
 import { copyFile, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { pipeline } from 'node:stream';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { BotError, createBotEditor, normalizeEmoji } from './bots.mjs';
 import { EFFORTS, MODELS, VERSION, identity } from './config.mjs';
 import { LoginAlerts, LoginError } from './login-alerts.mjs';
@@ -270,7 +270,12 @@ export function createPingu(config) {
         discardFiles(files);
         throw new HttpError(404, 'thread not found');
       }
-      return commitUserMessage(threadId, options, files);
+      try {
+        return commitUserMessage(threadId, options, files);
+      } catch (error) {
+        discardFiles(files);
+        throw error;
+      }
     })();
     const tail = send.then(
       () => {},
@@ -387,6 +392,11 @@ export function createPingu(config) {
     for (const file of files) {
       rmSync(file.path, { force: true });
       rmSync(`${file.path}-poster.jpg`, { force: true });
+    }
+    if (files.length) {
+      try {
+        rmdirSync(dirname(files[0].path));
+      } catch {}
     }
   };
 

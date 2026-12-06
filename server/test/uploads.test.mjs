@@ -443,7 +443,7 @@ describe('video attachments', { skip: !haveFfmpeg && 'ffprobe or ffmpeg not foun
       assert.equal((await s.api('DELETE', `/api/threads/${thread.body.id}`)).status, 204);
       assert.equal((await sending).status, 404);
       const dir = join(s.stateDir, 'attachments', thread.body.id);
-      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
+      assert.equal(existsSync(dir), false);
     }, { config: { ffprobeBin: probe.bin } });
   });
 
