@@ -1,8 +1,10 @@
 // Run slots: one of maxRuns is kept for the Chief of Staff, and no other bot runs more than maxRunsPerBot at once.
 import assert from 'node:assert/strict';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { runCaps } from '../config.mjs';
 import { memAvailableMb } from '../runner.mjs';
 import { settled, startServer, waitFor } from './helpers.mjs';
 
@@ -199,6 +201,48 @@ test('a run started a moment ago counts against the memory reading of later requ
     await settled(s, first);
     await settled(s, second);
     await settled(s, third);
+  } finally {
+    await s.close();
+  }
+});
+
+const writeEnvFile = (dataDir, text, seconds) => {
+  const file = join(dataDir, 'pingu.env');
+  writeFileSync(file, text);
+  utimesSync(file, seconds, seconds);
+};
+
+test('runCaps: the environment beats pingu.env, which beats the config; invalid values fall back', () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'pingu-caps-'));
+  try {
+    const config = { dataDir, maxRuns: 6, maxRunsPerBot: 4 };
+    assert.deepEqual(runCaps(config, {}), { maxRuns: 6, maxRunsPerBot: 4 });
+    writeEnvFile(dataDir, 'PINGU_MAX_RUNS=8\nPINGU_MAX_RUNS_PER_BOT=3\n', 1000);
+    assert.deepEqual(runCaps(config, {}), { maxRuns: 8, maxRunsPerBot: 3 });
+    assert.deepEqual(runCaps(config, { PINGU_MAX_RUNS: '2' }), { maxRuns: 2, maxRunsPerBot: 3 });
+    writeEnvFile(dataDir, 'PINGU_MAX_RUNS=lots\nPINGU_MAX_RUNS_PER_BOT=0\n', 2000);
+    assert.deepEqual(runCaps(config, {}), { maxRuns: 6, maxRunsPerBot: 4 });
+    assert.deepEqual(runCaps(config, { PINGU_MAX_RUNS: '-1' }), { maxRuns: 6, maxRunsPerBot: 4 });
+  } finally {
+    rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a changed per-bot cap in pingu.env lets a held run start at the next kick, without a restart', async () => {
+  const s = await startServer({ config: { maxRuns: 4, maxRunsPerBot: 4 } });
+  try {
+    writeEnvFile(s.dataDir, 'PINGU_MAX_RUNS_PER_BOT=1\n', 1000);
+    const gate = join(s.root, 'gate-live');
+    const first = await create(s, 'acme-lead', `GATE:${gate} SAY:1`);
+    await waitFor(async () => (await status(s, first)) === 'running', { message: 'the first run' });
+    const held = await create(s, 'acme-lead', 'SAY:2');
+    assert.equal(await status(s, held), 'queued');
+    writeEnvFile(s.dataDir, 'PINGU_MAX_RUNS_PER_BOT=2\n', 2000);
+    s.pingu.runner.kick();
+    assert.equal((await settled(s, held)).thread.status, 'idle');
+    assert.equal(await status(s, first), 'running', 'the first run was not disturbed');
+    writeFileSync(gate, '');
+    await settled(s, first);
   } finally {
     await s.close();
   }

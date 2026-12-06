@@ -100,6 +100,21 @@ function readEnvFileCached(file) {
   envCache.set(file, { mtime, values });
   return values;
 }
+const validCap = (value) => {
+  if (value === undefined || value === null || String(value).trim() === '') return undefined;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : undefined;
+};
+
+export function runCaps(config, env = process.env) {
+  const fileEnv = config.dataDir ? readEnvFileCached(configFileFor(config.dataDir)) : {};
+  const pick = (key, fallback) => validCap(env[key]) ?? validCap(fileEnv[key]) ?? fallback;
+  return {
+    maxRuns: pick('PINGU_MAX_RUNS', config.maxRuns),
+    maxRunsPerBot: pick('PINGU_MAX_RUNS_PER_BOT', config.maxRunsPerBot ?? 4),
+  };
+}
+
 export function identity(env = process.env) {
   const fileEnv = readEnvFileCached(configFileFor(resolveDataDir(env)));
   return identityFrom((key) => env[key] ?? fileEnv[key]);

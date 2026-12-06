@@ -6,6 +6,7 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 ### Changed
 
+- **Run caps apply live:** `PINGU_MAX_RUNS` and `PINGU_MAX_RUNS_PER_BOT` are re-read from `pingu.env` each time the queue is checked, so changing them no longer needs a restart (and no wait for live runs to finish). The server logs `run caps now N runs, M per bot (pingu.env)` when they change, and `SIGHUP` re-checks the queue at once. Every other key still needs a restart.
 - **Run slots:** the defaults are now 6 runs at once (`PINGU_MAX_RUNS`) and 4 per bot (`PINGU_MAX_RUNS_PER_BOT`). The memory guard also reads the server's cgroup headroom (`memory.max` - `memory.current` + `inactive_file`, `PINGU_MEM_CGROUP`) and uses the lower of that and `MemAvailable`. Each run started in the last 90 seconds (`PINGU_RUN_MEM_WINDOW_S`) counts 500 MB (`PINGU_RUN_MEM_MB`) against the reading until it has allocated, so a burst of new runs cannot all pass the check on one reading.
 
 ### Fixed

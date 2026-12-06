@@ -52,8 +52,8 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 
 | Key | Default | Notes |
 |---|---|---|
-| `PINGU_MAX_RUNS` | `6` | Bot runs at once. Size it to the host: each run is a Node process of a few hundred MB, plus whatever it builds. |
-| `PINGU_MAX_RUNS_PER_BOT` | `4` | |
+| `PINGU_MAX_RUNS` | `6` | Bot runs at once. Size it to the host: each run is a Node process of a few hundred MB, plus whatever it builds. Re-read live from `pingu.env`: a change applies at the next time the queue is checked (a run ends or a message arrives; `kill -HUP` on the server forces it), with no restart. |
+| `PINGU_MAX_RUNS_PER_BOT` | `4` | Re-read live from `pingu.env`, like `PINGU_MAX_RUNS`. A value that is not a whole number of at least 1 is ignored. An environment variable of the same name still beats the file, and only a restart changes that. |
 | `PINGU_RESERVED_BOTS` | the lead bot | Always get a free slot. |
 | `PINGU_MIN_AVAILABLE_MB` | `1536` | New runs wait below this much free memory: the lower of the host's `MemAvailable` and the server's cgroup headroom (`memory.max` − `memory.current` + `inactive_file`). |
 | `PINGU_MEM_CGROUP` | the server's own cgroup | cgroup v2 directory whose headroom the memory check reads; empty turns the cgroup check off. |

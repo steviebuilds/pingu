@@ -1,6 +1,6 @@
 // Pingu server entry point: node --disable-warning=ExperimentalWarning server/index.mjs
 import { createPingu } from './app.mjs';
-import { VERSION, checkConfig, loadConfig } from './config.mjs';
+import { VERSION, checkConfig, loadConfig, runCaps } from './config.mjs';
 import { acquireServerLock } from './lock.mjs';
 
 const config = loadConfig();
@@ -21,7 +21,9 @@ process.on('exit', () => releaseLock());
 const pingu = createPingu(config);
 pingu.runner.recover();
 const port = await pingu.listen();
-console.log(`pingu: server ${VERSION} on http://${config.host}:${port} (max ${config.maxRuns} runs, ${config.allowedLogins.length} allowed login(s))`);
+console.log(`pingu: server ${VERSION} on http://${config.host}:${port} (max ${runCaps(config).maxRuns} runs, ${config.allowedLogins.length} allowed login(s))`);
+
+process.on('SIGHUP', () => pingu.runner.kick());
 
 let stopping = false;
 for (const signal of ['SIGTERM', 'SIGINT']) {

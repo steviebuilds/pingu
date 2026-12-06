@@ -32,7 +32,7 @@ import { homedir, hostname as osHostname } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { benchLogin, coolAccount, coolingUntil, copyTranscript, expandHome, isAuthFailure, isUsageLimit, loadAccounts, orderAccounts, parseLimitReset, readCooling, readGauge, recordGauge, tokenFor, transcriptContext, transcriptPath, usableAccounts } from './accounts.mjs';
 import { BotError, normalizeEmoji } from './bots.mjs';
-import { DEFAULT_LEAD_BOT, DEFAULT_OWNER_NAME, ENGINE_DIR, realPath } from './config.mjs';
+import { DEFAULT_LEAD_BOT, DEFAULT_OWNER_NAME, ENGINE_DIR, realPath, runCaps } from './config.mjs';
 import { StreamTranslator, cleanEnv, startClaude } from './claude.mjs';
 import { hasQuestionBlock, parseQuestions } from './questions.mjs';
 import { checkReply, rulesInFeedback } from './reply-check.mjs';
@@ -277,6 +277,7 @@ export class Runner {
     this.waiters = new Map(); // user messageId -> [resolve]
     this.memTimer = null;
     this.recentStarts = [];
+    this.capsSeen = null;
     this.pausedUntil = 0; // drain mode: until this time only reserved bots start (see pause())
     this.pauseReason = '';
     this.pauseTimer = null;
@@ -510,12 +511,22 @@ export class Runner {
     this.pauseTimer.unref?.();
   }
 
+  caps() {
+    const caps = runCaps(this.config);
+    const seen = this.capsSeen;
+    this.capsSeen = caps;
+    if (seen && (seen.maxRuns !== caps.maxRuns || seen.maxRunsPerBot !== caps.maxRunsPerBot)) {
+      log(`run caps now ${caps.maxRuns} runs, ${caps.maxRunsPerBot} per bot (pingu.env)`);
+    }
+    return caps;
+  }
+
   nextRunnable() {
-    const free = this.config.maxRuns - this.active.size;
+    const { maxRuns, maxRunsPerBot: perBot } = this.caps();
+    const free = maxRuns - this.active.size;
     if (free <= 0) return null;
     const reserved = this.config.reservedBots ?? [this.leadBot()];
-    const keep = reserved.length && this.config.maxRuns > 1 ? 1 : 0;
-    const perBot = this.config.maxRunsPerBot ?? 4;
+    const keep = reserved.length && maxRuns > 1 ? 1 : 0;
     const counts = new Map();
     for (const id of this.active.keys()) {
       const bot = this.store.getThread(id)?.bot;
