@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
+import { request } from 'node:http';
+import { PassThrough } from 'node:stream';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, test } from 'node:test';
 import { buildPrompt } from '../runner.mjs';
 import { Uploads } from '../uploads.mjs';
 import { probeVideo } from '../video.mjs';
-import { settled, startServer } from './helpers.mjs';
+import { settled, startServer, waitFor } from './helpers.mjs';
 
 const CHUNK = 8 * 1024 * 1024;
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
@@ -184,6 +186,18 @@ describe('chunked uploads', () => {
     }, { config: { minFreeDiskBytes: 1000, freeDiskBytes: () => 1200 } });
   });
 
+  test('the free-disk guard counts the bytes open uploads still owe', async () => {
+    await withServer(async (s) => {
+      const first = await create(s, { name: 'a', mime: 'a/b', size: 100 });
+      assert.equal(first.status, 201);
+      assert.equal((await create(s, { name: 'a', mime: 'a/b', size: 100 })).status, 201);
+      assert.equal((await create(s, { name: 'a', mime: 'a/b', size: 100 })).status, 507);
+      await put(s, first.body.id, 0, Buffer.alloc(60));
+      assert.equal((await create(s, { name: 'a', mime: 'a/b', size: 111 })).status, 507);
+      assert.equal((await create(s, { name: 'a', mime: 'a/b', size: 110 })).status, 201);
+    }, { config: { minFreeDiskBytes: 1000, freeDiskBytes: () => 1250 } });
+  });
+
   test('DELETE cancels an upload; unknown and malformed ids are 404', async () => {
     await withServer(async (s) => {
       const up = await newUpload(s, Buffer.alloc(10));
@@ -221,6 +235,71 @@ describe('chunked uploads', () => {
       assert.equal((await s.api('GET', `/api/uploads/${fresh.id}`)).status, 200);
       assert.deepEqual(readdirSync(dir).sort(), [`${fresh.id}.json`, `${fresh.id}.part`]);
     });
+  });
+});
+
+describe('upload claims and dropped connections', () => {
+  const dropMidChunk = (s, id, offset, { destroy }) =>
+    new Promise((resolve) => {
+      const req = request(`${s.url}/api/uploads/${id}`, { method: 'PUT', headers: { 'upload-offset': String(offset), 'content-length': '1000', 'content-type': 'application/octet-stream' } });
+      req.on('error', () => {});
+      req.on('close', resolve);
+      req.write(Buffer.alloc(100), () => {
+        if (destroy) req.destroy();
+      });
+    });
+
+  test('a PUT whose client drops mid-chunk frees the upload, and the next PUT at the same offset works', async () => {
+    await withServer(async (s) => {
+      const bytes = randomBytes(1000);
+      const up = await newUpload(s, bytes);
+      await dropMidChunk(s, up.id, 0, { destroy: true });
+      await waitFor(() => !s.pingu.uploads.claimed(up.id), { message: 'the dropped chunk to release the upload' });
+      assert.equal((await s.api('GET', `/api/uploads/${up.id}`)).body.received, 0);
+      const retry = await put(s, up.id, 0, bytes);
+      assert.equal(retry.status, 200);
+      assert.equal(retry.body.received, 1000);
+    });
+  });
+
+  test('a PUT that stalls with no bytes is cut after the idle time and the upload is usable again', async () => {
+    await withServer(async (s) => {
+      const bytes = randomBytes(1000);
+      const up = await newUpload(s, bytes);
+      await dropMidChunk(s, up.id, 0, { destroy: false });
+      await waitFor(() => !s.pingu.uploads.claimed(up.id), { message: 'the stalled chunk to release the upload' });
+      assert.equal((await put(s, up.id, 0, bytes)).status, 200);
+    }, { config: { uploadIdleMs: 150 } });
+  });
+
+  test('a request already dropped when append starts is refused at once and leaves no claim', async () => {
+    await withServer(async (s) => {
+      const up = await newUpload(s, Buffer.alloc(10));
+      const req = new PassThrough();
+      req.headers = { 'upload-offset': '0', 'content-length': '10' };
+      req.destroy();
+      await assert.rejects(s.pingu.uploads.append(up.id, req), { status: 400 });
+      assert.equal(s.pingu.uploads.claimed(up.id), false);
+      assert.equal((await put(s, up.id, 0, Buffer.alloc(10))).status, 200);
+    });
+  });
+
+  test('claim, remove and sweep respect each other', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'pingu-claims-'));
+    try {
+      const uploads = new Uploads({ dir, minFreeBytes: 0 });
+      const { id } = uploads.create({ size: 10 });
+      assert.equal(uploads.claim(id), true);
+      assert.equal(uploads.claim(id), false);
+      assert.throws(() => uploads.remove(id), { status: 409 });
+      assert.equal(uploads.sweep({ now: Date.now() + 48 * 3600 * 1000 }), 0);
+      assert.ok(existsSync(uploads.partPath(id)));
+      uploads.release(id);
+      uploads.remove(id);
+      assert.equal(existsSync(uploads.partPath(id)), false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
@@ -302,6 +381,84 @@ describe('video attachments', { skip: !haveFfmpeg && 'ffprobe or ffmpeg not foun
       const { messages } = await settled(s, sent.body.id);
       assert.deepEqual(messages[0].meta.attachments[0].video, { original: true });
     }, { config: { ffprobeBin: '/nonexistent/ffprobe', ffmpegBin: '/nonexistent/ffmpeg' } });
+  });
+
+  const slowProbe = (name) => {
+    const started = join(clipDir, `${name}.started`);
+    const bin = join(clipDir, `${name}-ffprobe`);
+    writeFileSync(bin, `#!/bin/sh\ntouch '${started}'\nsleep 1\nexec ffprobe "$@"\n`);
+    chmodSync(bin, 0o755);
+    return { bin, started };
+  };
+  const sendVideo = (s, path, body) => s.api('POST', path, body);
+
+  test('DELETE and the sweep leave an upload alone while its send is under way, and the send succeeds', async () => {
+    const probe = slowProbe('claim');
+    await withServer(async (s) => {
+      const bytes = readFileSync(clip);
+      const up = await newUpload(s, bytes, { name: 'a.mov', mime: 'video/quicktime' });
+      await putAll(s, up.id, bytes);
+      const sending = sendVideo(s, '/api/threads', { bot: 'brief', text: 'watch', attachments: [{ uploadId: up.id }] });
+      await waitFor(() => existsSync(probe.started), { message: 'the send to reach ffprobe' });
+      assert.equal((await s.api('DELETE', `/api/uploads/${up.id}`)).status, 409);
+      assert.equal(s.pingu.sweepUploads({ now: Date.now() + 48 * 3600 * 1000 }), 0);
+      const sent = await sending;
+      assert.equal(sent.status, 201);
+      const { messages } = await settled(s, sent.body.id);
+      assert.equal(sha(readFileSync(messages[0].meta.attachments[0].path)), sha(bytes));
+      assert.equal(s.pingu.uploads.claimed(up.id), false);
+    }, { config: { ffprobeBin: probe.bin } });
+  });
+
+  test('a text sent right after a video is stored after it', async () => {
+    const probe = slowProbe('order');
+    await withServer(async (s) => {
+      const bytes = readFileSync(clip);
+      const up = await newUpload(s, bytes, { name: 'a.mov', mime: 'video/quicktime' });
+      await putAll(s, up.id, bytes);
+      const thread = await s.api('POST', '/api/threads', { bot: 'brief', text: 'first' });
+      await settled(s, thread.body.id);
+      const video = sendVideo(s, `/api/threads/${thread.body.id}/messages`, { text: 'the video', attachments: [{ uploadId: up.id }] });
+      await waitFor(() => existsSync(probe.started), { message: 'the send to reach ffprobe' });
+      const text = await s.api('POST', `/api/threads/${thread.body.id}/messages`, { text: 'then this' });
+      assert.equal(text.status, 201);
+      assert.equal((await video).status, 201);
+      const { messages } = await settled(s, thread.body.id);
+      const users = messages.filter((m) => m.role === 'user').map((m) => m.text);
+      assert.deepEqual(users, ['first', 'the video', 'then this']);
+    }, { config: { ffprobeBin: probe.bin } });
+  });
+
+  test('a thread deleted while its video is being prepared answers 404 and leaves no files behind', async () => {
+    const probe = slowProbe('gone');
+    await withServer(async (s) => {
+      const bytes = readFileSync(clip);
+      const up = await newUpload(s, bytes, { name: 'a.mov', mime: 'video/quicktime' });
+      await putAll(s, up.id, bytes);
+      const thread = await s.api('POST', '/api/threads', { bot: 'brief', text: 'first' });
+      await settled(s, thread.body.id);
+      const sending = sendVideo(s, `/api/threads/${thread.body.id}/messages`, { text: 'the video', attachments: [{ uploadId: up.id }] });
+      await waitFor(() => existsSync(probe.started), { message: 'the send to reach ffprobe' });
+      assert.equal((await s.api('DELETE', `/api/threads/${thread.body.id}`)).status, 204);
+      assert.equal((await sending).status, 404);
+      const dir = join(s.stateDir, 'attachments', thread.body.id);
+      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
+    }, { config: { ffprobeBin: probe.bin } });
+  });
+
+  test('a refused item later in the list leaves earlier uploads usable and stores nothing', async () => {
+    await withServer(async (s) => {
+      const bytes = randomBytes(2000);
+      const up = await newUpload(s, bytes, { name: 'a.bin', mime: 'application/octet-stream' });
+      await putAll(s, up.id, bytes);
+      const thread = await s.api('POST', '/api/threads', { bot: 'brief', text: 'first' });
+      await settled(s, thread.body.id);
+      const dir = join(s.stateDir, 'attachments', thread.body.id);
+      const bad = await s.api('POST', `/api/threads/${thread.body.id}/messages`, { text: 'x', attachments: [{ uploadId: up.id }, { name: 'n', dataBase64: 5 }] });
+      assert.equal(bad.status, 400);
+      assert.equal((await s.api('GET', `/api/uploads/${up.id}`)).body.received, 2000);
+      assert.deepEqual(existsSync(dir) ? readdirSync(dir) : [], []);
+    });
   });
 
   test('probeVideo reads the displayed size of a rotated clip', async () => {

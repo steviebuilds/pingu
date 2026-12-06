@@ -1,6 +1,7 @@
 // HTTP API (see API.md): routes, Tailscale/localhost auth and the SSE event stream.
 import { EventEmitter } from 'node:events';
-import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFile, unlink } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { pipeline } from 'node:stream';
@@ -252,12 +253,37 @@ export function createPingu(config) {
   };
   bus.on('run.ended', ({ threadId, outcome }) => retitleRoutine(threadId, outcome?.reply));
 
+  const sendChains = new Map();
+
   // Stores a user message (with attachments) and queues its run.
   // `answers` ({ qid, answer }): this message answers one question card (POST .../questions/:qid/answer).
-  const addUserMessage = async (threadId, { text, attachments, source, answers, quiet, ownerAsk }) => {
+  const addUserMessage = async (threadId, options) => {
+    const { text, attachments } = options;
     if (typeof text !== 'string') throw new HttpError(400, 'text is required');
     if (!text.trim() && !attachments?.length) throw new HttpError(400, 'text is required');
-    const files = await saveAttachments(threadId, attachments);
+    const pending = sendChains.get(threadId);
+    if (!pending && (attachments === undefined || (Array.isArray(attachments) && !attachments.length))) return commitUserMessage(threadId, options, []);
+    const send = (async () => {
+      await pending;
+      const files = await saveAttachments(threadId, attachments);
+      if (!store.getThread(threadId)) {
+        discardFiles(files);
+        throw new HttpError(404, 'thread not found');
+      }
+      return commitUserMessage(threadId, options, files);
+    })();
+    const tail = send.then(
+      () => {},
+      () => {},
+    );
+    sendChains.set(threadId, tail);
+    tail.then(() => {
+      if (sendChains.get(threadId) === tail) sendChains.delete(threadId);
+    });
+    return send;
+  };
+
+  const commitUserMessage = (threadId, { text, source, answers, quiet, ownerAsk }, files) => {
     if (source === OWNER_SOURCE) {
       const current = store.getThread(threadId);
       const bot = bots()[current?.bot];
@@ -327,6 +353,7 @@ export function createPingu(config) {
     maxBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
     minFreeBytes: config.minFreeDiskBytes ?? DEFAULT_MIN_FREE_BYTES,
     freeBytes: config.freeDiskBytes,
+    idleMs: config.uploadIdleMs,
   });
   const sweepUploads = (options) => {
     const removed = uploads.sweep(options);
@@ -346,13 +373,20 @@ export function createPingu(config) {
     }
   };
 
-  const moveInto = (from, to) => {
+  const moveInto = async (from, to) => {
     try {
       renameSync(from, to);
     } catch (error) {
       if (error.code !== 'EXDEV') throw error;
-      copyFileSync(from, to);
-      unlinkSync(from);
+      await copyFile(from, to);
+      await unlink(from);
+    }
+  };
+
+  const discardFiles = (files) => {
+    for (const file of files) {
+      rmSync(file.path, { force: true });
+      rmSync(`${file.path}-poster.jpg`, { force: true });
     }
   };
 
@@ -371,19 +405,18 @@ export function createPingu(config) {
     };
   };
 
-  const claimedUploads = new Set();
-
   const saveAttachments = async (threadId, attachments) => {
     if (attachments === undefined) return [];
     if (!Array.isArray(attachments)) throw new HttpError(400, 'attachments must be an array');
     const claimed = [];
+    const stored = [];
+    const moved = [];
     try {
       const items = [];
       for (const [index, a] of attachments.entries()) {
         if (a && typeof a.uploadId === 'string') {
           if (claimed.includes(a.uploadId)) throw new HttpError(400, 'an upload can be attached once');
-          if (claimedUploads.has(a.uploadId)) throw new HttpError(409, 'upload is in use');
-          claimedUploads.add(a.uploadId);
+          if (!uploads.claim(a.uploadId)) throw new HttpError(409, 'upload is in use');
           claimed.push(a.uploadId);
           let record;
           try {
@@ -405,19 +438,19 @@ export function createPingu(config) {
         }
       }
       const dir = join(config.stateDir, 'attachments', threadId);
-      const stored = [];
       for (const { index, a, upload, sha256, name, mime } of items) {
         const safe = basename(String(name ?? `file-${index + 1}`)).replace(/[^\w.\-]+/g, '_').slice(-100) || `file-${index + 1}`;
         mkdirSync(dir, { recursive: true });
         const path = freshPath(dir, index, safe);
         let size;
         if (upload) {
-          moveInto(uploads.partPath(upload.id), path);
-          rmSync(uploads.sidecar(upload.id), { force: true });
+          await moveInto(uploads.partPath(upload.id), path);
+          moved.push({ path, upload });
           size = upload.size;
         } else {
           const bytes = Buffer.from(a.dataBase64, 'base64');
           writeFileSync(path, bytes);
+          moved.push({ path });
           size = bytes.length;
         }
         const url = `/api/attachments/${threadId}/${basename(path)}`;
@@ -426,9 +459,25 @@ export function createPingu(config) {
         const parsed = parseVoice(a.voice);
         stored.push(parsed ? { ...file, voice: { ...parsed, status: 'transcribing' } } : file);
       }
+      for (const { upload } of moved) if (upload) rmSync(uploads.sidecar(upload.id), { force: true });
       return stored;
+    } catch (error) {
+      for (const { path, upload } of moved) {
+        rmSync(`${path}-poster.jpg`, { force: true });
+        if (!upload) {
+          rmSync(path, { force: true });
+          continue;
+        }
+        try {
+          await moveInto(path, uploads.partPath(upload.id));
+        } catch {
+          rmSync(path, { force: true });
+          uploads.discard(upload.id);
+        }
+      }
+      throw error;
     } finally {
-      for (const id of claimed) claimedUploads.delete(id);
+      for (const id of claimed) uploads.release(id);
     }
   };
 

@@ -208,7 +208,7 @@ export function readOnlyDeny(home, dataDir) {
   const paths = [
     `${home}/.*`, `${home}/.*/**`, // every dotfile and dot-folder in the home folder (logins, keys, histories, tool configs)
     '/proc/**', '/etc/shadow', '/etc/ssh/**',
-    `${dataDir}/pingu.env`, `${dataDir}/crew.env`, `${dataDir}/secrets/**`, `${dataDir}/accounts.json`, `${dataDir}/state/pingu/**`, `${dataDir}/state/comms/**`, `${dataDir}/state/attachments/**`,
+    `${dataDir}/pingu.env`, `${dataDir}/crew.env`, `${dataDir}/secrets/**`, `${dataDir}/accounts.json`, `${dataDir}/state/pingu/**`, `${dataDir}/state/comms/**`, `${dataDir}/state/attachments/**`, `${dataDir}/state/uploads/**`,
   ];
   const anywhere = ['.env', '.env.*', '.envrc', '.dev.vars', '*.pem', '*.key', '*.p12', '*.pfx', '*service-account*.json', 'credentials*.json', 'token*.json', '.netrc', '.npmrc', '.git-credentials'];
   const rules = [];
@@ -1869,7 +1869,7 @@ export function buildPrompt(message, held = [], reactions = '', { owner = DEFAUL
   const videoNote = videosNote(others.filter(isVideo));
   const list = [...lines, ...(videoNote ? [videoNote] : [])].join('\n');
   const parts = [message.text.trim() && message.text, ...voice.map((f) => `${voiceLine(f.voice)}\n- ${f.path} (${f.mime || 'unknown type'})`)];
-  if (list) parts.push(`Attachments (saved on ${host}; open them with the Read tool, images included):\n${list}`);
+  if (list) parts.push(`Attachments (saved on ${host}; open them with the Read tool (not videos), images included):\n${list}`);
   parts.push(...blocks.values());
   const text = voice.length || list || blocks.size ? parts.filter(Boolean).join('\n\n') : message.text;
   const lead = reactions ? `${reactions}\n\n---\n\n` : '';

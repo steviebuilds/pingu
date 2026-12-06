@@ -7,6 +7,7 @@ export const CHUNK_BYTES = 8 * 1024 * 1024;
 export const DEFAULT_MAX_UPLOAD_BYTES = 4 * 1024 ** 3;
 export const DEFAULT_MIN_FREE_BYTES = 5 * 1024 ** 3;
 export const UPLOAD_TTL_MS = 24 * 60 * 60 * 1000;
+export const UPLOAD_IDLE_MS = 30 * 1000;
 
 const ID = /^[0-9a-f]{24}$/;
 const SHA256 = /^[0-9a-f]{64}$/;
@@ -27,15 +28,46 @@ export async function sha256File(path) {
 }
 
 export class Uploads {
-  constructor({ dir, maxBytes = DEFAULT_MAX_UPLOAD_BYTES, minFreeBytes = DEFAULT_MIN_FREE_BYTES, freeBytes } = {}) {
+  constructor({ dir, maxBytes = DEFAULT_MAX_UPLOAD_BYTES, minFreeBytes = DEFAULT_MIN_FREE_BYTES, freeBytes, idleMs = UPLOAD_IDLE_MS } = {}) {
     this.dir = dir;
     this.maxBytes = maxBytes;
     this.minFreeBytes = minFreeBytes;
+    this.idleMs = idleMs;
     this.freeBytes = freeBytes ?? (() => {
       const fs = statfsSync(this.dir);
       return Number(fs.bavail) * Number(fs.bsize);
     });
-    this.busy = new Set();
+    this.claims = new Set();
+  }
+
+  claim(id) {
+    if (this.claims.has(id)) return false;
+    this.claims.add(id);
+    return true;
+  }
+
+  release(id) {
+    this.claims.delete(id);
+  }
+
+  claimed(id) {
+    return this.claims.has(id);
+  }
+
+  owed() {
+    let names;
+    try {
+      names = readdirSync(this.dir);
+    } catch {
+      return 0;
+    }
+    let owed = 0;
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      const record = this.read(name.slice(0, -5));
+      if (record) owed += Math.max(0, record.size - record.received);
+    }
+    return owed;
   }
 
   sidecar(id) {
@@ -79,7 +111,7 @@ export class Uploads {
     try {
       free = this.freeBytes();
     } catch {}
-    if (free !== undefined && free - size < this.minFreeBytes) throw new UploadError(507, 'not enough free disk space for this upload');
+    if (free !== undefined && free - this.owed() - size < this.minFreeBytes) throw new UploadError(507, 'not enough free disk space for this upload');
     const record = { id: randomBytes(12).toString('hex'), name: name?.trim() || 'upload', mime: mime?.trim() || 'application/octet-stream', size, ...(sha256 ? { sha256 } : {}), received: 0, createdAt: Date.now() };
     writeFileSync(this.partPath(record.id), '');
     this.write(record);
@@ -91,8 +123,9 @@ export class Uploads {
   }
 
   remove(id) {
-    if (!ID.test(String(id)) || !this.read(id)) throw new UploadError(404, 'upload not found');
-    if (this.busy.has(id)) throw new UploadError(409, 'upload is in use');
+    if (!ID.test(String(id))) throw new UploadError(404, 'upload not found');
+    if (this.claims.has(id)) throw new UploadError(409, 'upload is in use');
+    if (!this.read(id)) throw new UploadError(404, 'upload not found');
     this.discard(id);
   }
 
@@ -104,14 +137,23 @@ export class Uploads {
   async append(id, req) {
     const record = this.require(id);
     const state = () => ({ id: record.id, size: record.size, received: record.received });
-    if (this.busy.has(id)) throw new UploadError(409, 'another chunk is being written', state());
+    if (this.claims.has(id)) throw new UploadError(409, 'another chunk is being written', state());
     const header = req.headers['upload-offset'];
     if (typeof header !== 'string' || !/^\d+$/.test(header)) throw new UploadError(400, 'Upload-Offset must be a whole number of bytes');
     if (Number(header) !== record.received) throw new UploadError(409, 'wrong offset', { ...state(), error: 'wrong offset' });
     const declared = req.headers['content-length'] === undefined ? undefined : Number(req.headers['content-length']);
     if (declared !== undefined && declared > CHUNK_BYTES) throw new UploadError(413, `chunk too large (limit ${CHUNK_BYTES} bytes)`, undefined, { close: true });
     if (declared !== undefined && record.received + declared > record.size) throw new UploadError(400, 'chunk passes the declared size');
-    this.busy.add(id);
+    const interrupted = () => new UploadError(400, 'upload interrupted', undefined, { close: true });
+    const dropped = () => req.destroyed || req.readableAborted;
+    if (dropped()) throw interrupted();
+    if (!this.claim(id)) throw new UploadError(409, 'another chunk is being written', state());
+    let lost = false;
+    const onLost = () => {
+      if (!req.complete) lost = true;
+    };
+    req.on('close', onLost);
+    req.on('error', onLost);
     let file;
     try {
       try {
@@ -120,12 +162,13 @@ export class Uploads {
         this.discard(id);
         throw new UploadError(404, 'upload not found');
       }
+      if (lost || dropped()) throw interrupted();
       let total;
       try {
         total = await this.stream(req, file, record);
       } catch (error) {
         await file.truncate(record.received).catch(() => {});
-        throw error instanceof UploadError ? error : new UploadError(400, 'upload interrupted', undefined, { close: true });
+        throw error instanceof UploadError ? error : interrupted();
       }
       if (!total) throw new UploadError(400, 'empty chunk');
       await file.truncate(record.received + total);
@@ -134,8 +177,10 @@ export class Uploads {
       this.write(record);
       return { id: record.id, size: record.size, received: record.received };
     } finally {
+      req.off('close', onLost);
+      req.off('error', onLost);
       await file?.close().catch(() => {});
-      this.busy.delete(id);
+      this.release(id);
     }
   }
 
@@ -145,15 +190,28 @@ export class Uploads {
       let done = false;
       let writing = false;
       let ended = false;
+      let idle;
       const finish = (error) => {
         if (done) return;
         done = true;
+        clearTimeout(idle);
         req.removeAllListeners('data');
         if (error) req.pause();
         return error ? reject(error) : resolve(total);
       };
+      const arm = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => {
+          if (done) return;
+          if (writing) return arm();
+          finish(new UploadError(408, 'upload stalled', undefined, { close: true }));
+          req.destroy();
+        }, this.idleMs);
+      };
+      if (req.destroyed || req.readableAborted) return reject(new UploadError(400, 'upload interrupted', undefined, { close: true }));
       req.on('data', (chunk) => {
         if (done) return;
+        arm();
         if (total + chunk.length > CHUNK_BYTES) return finish(new UploadError(413, `chunk too large (limit ${CHUNK_BYTES} bytes)`, undefined, { close: true }));
         if (record.received + total + chunk.length > record.size) return finish(new UploadError(400, 'chunk passes the declared size', undefined, { close: true }));
         req.pause();
@@ -162,7 +220,10 @@ export class Uploads {
           total += chunk.length;
           writing = false;
           if (ended) return finish();
-          if (!done) req.resume();
+          if (!done) {
+            arm();
+            req.resume();
+          }
         }, finish);
       });
       req.on('end', () => {
@@ -173,12 +234,12 @@ export class Uploads {
       req.on('close', () => {
         if (!req.complete) finish(new UploadError(400, 'upload interrupted', undefined, { close: true }));
       });
+      arm();
     });
   }
 
   complete(id) {
     const record = this.require(id);
-    if (this.busy.has(id)) throw new UploadError(409, 'upload is in use', { error: 'upload in use', uploadId: id, received: record.received, size: record.size });
     let onDisk = -1;
     try {
       onDisk = statSync(this.partPath(id)).size;
@@ -199,7 +260,7 @@ export class Uploads {
     let removed = 0;
     for (const name of names) {
       const id = name.split('.')[0];
-      if (this.busy.has(id)) continue;
+      if (this.claims.has(id)) continue;
       try {
         const age = now - statSync(join(this.dir, name)).mtimeMs;
         if (age < ttlMs) continue;
