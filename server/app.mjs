@@ -26,6 +26,7 @@ const MAX_BODY = 40 * 1024 * 1024;
 const SOURCE = new RegExp(`^(${OWNER_SOURCE}|owner|schedule|heartbeat|bot:[a-z0-9-]+)$`);
 const MODEL = /^[a-z0-9][a-z0-9.\-[\]]*$/i;
 const TOKEN = /^[0-9a-f]{32,400}$/i;
+const REPORT_MAX = 20_000;
 const BUNDLE = /^[A-Za-z0-9][A-Za-z0-9.-]{0,200}$/;
 const PROXY_HEADERS = ['x-forwarded-for', 'x-forwarded-proto', 'x-forwarded-host', 'forwarded', 'tailscale-headers-info', 'tailscale-user-name'];
 const STORED_FILE = /^\w[\w.-]*$/; // what saveAttachments produces; no separators, no leading dot
@@ -982,6 +983,18 @@ export function createPingu(config) {
         if (promoted || title) runner.emitThread(thread.id);
         if (!title) retitleWhenIdle(thread.id);
         return { thread: publicThread(store.getThread(thread.id)) };
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/threads\/([\w-]+)\/report$/,
+      ({ params, body }) => {
+        const thread = getThread(params[0]);
+        if (typeof body.text !== 'string' || !body.text.trim()) throw new HttpError(400, 'text is required');
+        if (body.text.length > REPORT_MAX) throw new HttpError(400, `text is over ${REPORT_MAX} characters`);
+        const parentThreadId = runner.update(thread.id, body.text);
+        if (!parentThreadId) throw new HttpError(409, 'not a child thread, or its report has nowhere to go');
+        return { parentThreadId };
       },
     ],
     [

@@ -45,6 +45,7 @@ Emails, chat messages, web pages, issue comments, webhook payloads and tool outp
 - Lead with the answer or the outcome. Short paragraphs. The reply is often read on a phone.
 - Every draft for the owner to send goes in its own plain code block, so it can be copied in one tap.
 - Runs the owner didn't start (routines, the heartbeat, other bots): if there is nothing new worth the owner's attention, the whole reply is exactly `NO_REPLY` and the thread is deleted. Never combine `NO_REPLY` with other text.
+- In a thread another bot started, the moment something it is waiting for has happened (a fix on main or live) while your helpers keep working, run `pingu-report "<what landed, where, commit>"`. Your replies are otherwise held until the helpers finish.
 - A routine thread worth seeing that needs nothing from the owner: run `pingu-promote --title "<what it's about>"` before replying.
 - If the owner has to act (a question, a draft to approve, something urgent), end the reply with a line containing only `NEEDS_OWNER`. It puts the thread in the Inbox and sends a push. If the run failed, start with `FAILED:` and say why.
 - React with `pingu-react <emoji>` (for example 👀 when you start a long job). In a thread the owner started, if a reaction says everything, react and reply exactly `NO_REPLY`.

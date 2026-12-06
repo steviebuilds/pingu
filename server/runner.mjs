@@ -1704,7 +1704,13 @@ export class Runner {
     return { ok: false, reply: `FAILED: ${text}` };
   }
 
-  report(childId, reply, { enqueue = true, urgent = false, ids, replace = true } = {}) {
+  update(childId, text) {
+    const child = this.store.getThread(childId);
+    if (!child || !isChildThread(child)) return null;
+    return this.report(childId, text, { urgent: true, interim: true }) ?? null;
+  }
+
+  report(childId, reply, { enqueue = true, urgent = false, ids, replace = true, interim = false } = {}) {
     const child = this.store.getThread(childId);
     let parent = reportTarget(this.store, child);
     let note = '';
@@ -1725,14 +1731,15 @@ export class Runner {
     const message = this.store.addMessage({
       threadId: parent.id,
       role: 'user',
-      text: `Report from ${name} (${child.title}):\n\n${note}${String(reply).trim()}`,
-      meta: { source: `bot:${child.bot}`, from: child.bot, childThreadId: child.id },
+      text: `${interim ? 'Update' : 'Report'} from ${name} (${child.title})${interim ? ', still working' : ''}:\n\n${note}${String(reply).trim()}`,
+      meta: { source: `bot:${child.bot}`, from: child.bot, childThreadId: child.id, ...(interim ? { interim: true } : {}) },
       pending: hold ? 'held' : true,
     });
     this.bus.emit('message.created', message);
-    log(`report ${childId} -> ${parent.id}${hold ? ' (held)' : why}`);
+    log(`${interim ? 'update' : 'report'} ${childId} -> ${parent.id}${hold ? ' (held)' : why}`);
     if (hold) this.emitThread(parent.id);
     else if (enqueue) this.enqueue(parent.id);
+    return parent.id;
   }
 
   // A child's parent thread was deleted (e.g. a lead that replied NO_REPLY while its child was still working): the
@@ -2011,6 +2018,7 @@ export function buildPreamble({ botId, bot, bots, thread, parent, message, held 
         ? `The ${botName(parent.bot)} started this thread from thread ${parent.id}, which has since been deleted. Your final reply goes to the ${botName(parent.bot)} as a report in a new thread, not to ${owner}, so write it for the ${botName(parent.bot)}.`
         : `The ${botName(parent.bot)} (thread ${parent.id}) started this thread. Your final reply goes back to it as a report, not to ${owner}, so write it for the ${botName(parent.bot)}.`,
       `Questions for ${owner} go at the end as question blocks (AGENTS.md, Replying) with provisional IDs (Q?1, Q?2) for it to pass on. If the run failed, start the reply with FAILED:.`,
+      `While helpers keep working, your replies are held until they finish. So the moment something the ${botName(parent.bot)} is waiting for has happened (a fix ${owner} asked for is on main or live, even with a critic still running), send it at once with \`pingu-report "<what landed, where, commit>"\`; the final report still follows.`,
     );
   } else {
     lines.push(

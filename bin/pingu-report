@@ -1,0 +1,74 @@
+#!/usr/bin/env node
+// Sends an update from a child thread that is still working to the thread that started it, now
+// (POST /api/threads/:id/report on localhost), instead of waiting for the run's final report.
+//
+//   pingu-report [--thread <id>] <text...>
+//   pingu-report [--thread <id>] < update.md
+//
+// Use it the moment something the parent is waiting for has happened, e.g. a fix the owner asked for is on main while a
+// critic still runs. The update reaches the parent as "Update from <bot> (<title>), still working:", is never held for
+// batching, and starts a parent run like a report; the final report still follows when this run settles.
+// Inside a run the thread defaults to $PINGU_THREAD_ID; outside one --thread is required (exit 2). Prints the parent
+// thread id. Exit codes: 0 ok, 1 failed, 2 bad usage, 3 not a child thread, 4 no such thread.
+'use strict';
+const http = require('node:http');
+
+const USAGE = 'usage: pingu-report [--thread <id>] <text...>   (or the text on stdin)';
+const args = process.argv.slice(2);
+let thread = process.env.PINGU_THREAD_ID;
+const words = [];
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (arg === '--thread') {
+    if (args[i + 1] === undefined) fail('--thread needs a value', 2);
+    thread = args[++i];
+  } else if (arg.startsWith('--') && !words.length) fail(`unknown option ${arg}\n${USAGE}`, 2);
+  else words.push(arg);
+}
+if (!thread) fail('--thread is required outside a run (no $PINGU_THREAD_ID)', 2);
+
+const base = process.env.PINGU_URL || 'http://127.0.0.1:7470';
+
+function fail(message, code = 1) {
+  console.error(`pingu-report: ${message}`);
+  process.exit(code);
+}
+
+function send(text) {
+  if (!text.trim()) fail(`the update is empty\n${USAGE}`, 2);
+  const body = JSON.stringify({ text });
+  const url = new URL(`/api/threads/${encodeURIComponent(thread)}/report`, base);
+  const req = http.request(url, { method: 'POST', timeout: 10_000, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (res) => {
+    let out = '';
+    res.setEncoding('utf8');
+    res.on('data', (chunk) => (out += chunk));
+    res.on('error', (error) => fail(error.message));
+    res.on('end', () => {
+      let data;
+      try {
+        data = JSON.parse(out);
+      } catch {
+        fail(`HTTP ${res.statusCode}: ${out.slice(0, 500)}`);
+      }
+      if (res.statusCode === 404 && /thread/i.test(data.error ?? '')) fail(data.error, 4);
+      if (res.statusCode === 409) fail(data.error, 3);
+      if (res.statusCode >= 300) fail(data.error ?? `HTTP ${res.statusCode}`);
+      console.log(data.parentThreadId);
+    });
+  });
+  req.on('timeout', () => req.destroy(new Error('timed out')));
+  req.on('error', (error) => fail(error.message));
+  req.end(body);
+}
+
+if (words.length) send(words.join(' '));
+else if (process.stdin.isTTY) fail(`no text\n${USAGE}`, 2);
+else {
+  let input = '';
+  process.stdin.setEncoding('utf8');
+  process.stdin.on('data', (chunk) => (input += chunk));
+  process.stdin.on('end', () => send(input));
+}

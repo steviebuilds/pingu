@@ -102,6 +102,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 | POST | `/api/threads/:id/questions/:qid/close` | `{}` (server 1.33.0; body ignored) | `200` + `{ thread }`; 404 unknown thread or card, 409 already answered (see Question cards) |
 | POST | `/api/threads/:id/messages/:messageId/reactions` | `{ emoji }`, or `{ emoji, remove: true }` (server 1.29.0); local scripts may add `bot` (`bin/pingu-react`): see Reactions | `200` + `{ message }` (the full `Message` with its `reactions`); 400, 403 or 404 as described there |
 | POST | `/api/threads/:id/promote` | `{ title? }` (server 1.30.0; `bin/pingu-promote`): see Routine threads | `200` + `{ thread }`; 400 for a blank or non-string `title`, 404 unknown thread |
+| POST | `/api/threads/:id/report` | `{ text }` (at most 20,000 characters; `bin/pingu-report`): an update from a child thread that is still working. It goes to the parent at once as a user message `Update from <bot> (<title>), still working:\n\n<text>` with the report's `meta` plus `interim: true`, is never held for batching, and starts a parent run; the child's final report still follows | `200` + `{ parentThreadId }`; 400 blank or too long, 404 unknown thread, 409 not a child thread |
 | POST | `/api/threads/:id/stop` | | `Thread` |
 | DELETE | `/api/threads/:id` | | 204 |
 | GET | `/api/events` | | Server-sent events, see below |

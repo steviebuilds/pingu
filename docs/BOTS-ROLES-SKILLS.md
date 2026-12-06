@@ -61,6 +61,7 @@ Bots get the data dir's `bin/` and then the engine's `bin/` on their PATH, so yo
 | Tool | Does |
 |---|---|
 | `pingu-send <bot> [--title T] [--wait] [--thread ID] [--read-only] < prompt` | Start or continue a thread for a bot. Prints the thread id, or the reply with `--wait`. |
+| `pingu-report "<text>"` | From a child thread: tell the parent now that something it waits for has happened (a fix is on main), while helpers keep working. The final report still follows. |
 | `pingu-react <emoji>` | React to the message being answered. |
 | `pingu-promote [--title T]` | Move a routine thread into the bot's list without flagging it. |
 | `pingu-artifact list\|show\|create\|write\|path` | Read and write the shared Markdown documents (artifacts); a stale write is merged or refused with exit 3. |
