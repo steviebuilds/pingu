@@ -851,7 +851,9 @@ function toMessage(row) {
   return { id: row.id, threadId: row.threadId, role: row.role, text: row.text, createdAt: row.createdAt, meta: JSON.parse(row.meta || '{}') };
 }
 
+export const liveHelpers = new Map();
+
 export function publicThread(thread) {
   if (!thread) return thread;
-  return Object.fromEntries(PUBLIC.map((key) => [key, thread[key] ?? null]));
+  return { ...Object.fromEntries(PUBLIC.map((key) => [key, thread[key] ?? null])), helpers: liveHelpers.get(thread.id) ?? null };
 }

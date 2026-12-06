@@ -38,7 +38,8 @@ import { hasQuestionBlock, parseQuestions } from './questions.mjs';
 import { checkReply, rulesInFeedback } from './reply-check.mjs';
 import { continueText, describe, externalProgressAt, giveUpText, newWatch, observe, ownerTime } from './stall.mjs';
 import { routineEntry } from './routines.mjs';
-import { publicThread } from './store.mjs';
+import { HelperTracker } from './helper-status.mjs';
+import { liveHelpers, publicThread } from './store.mjs';
 import { NEEDS_OWNER_PATTERN, OWNER_SOURCE, isChildThread, isInRoutines, isNeedsOwnerLine } from './thread-rules.mjs';
 import { formatDuration, voiceLine } from './voice.mjs';
 
@@ -143,6 +144,7 @@ export function joinReplies(earlier, latest) {
 // What the CLI prints to stderr when it stops background tasks at the end of a print-mode run (its wait ceiling passed):
 // `Background tasks still running 20s after the last turn (subagent "<description>"); stopping them. Set ...`.
 // Only a line that names a subagent counts: stopped shells (a memwatch, a dev server) are the expected end of those.
+const HELPER_EMIT_MS = 500;
 const BG_KILLED = /Background tasks still running[^\n]*\bsubagent "[^\n]*?stopping them/;
 export function bgKilledTasks(stderr) {
   const line = String(stderr ?? '').match(/Background tasks still running[^\n]*?stopping them/)?.[0] ?? '';
@@ -324,6 +326,31 @@ export class Runner {
     const thread = this.store.getThread(id);
     if (thread) this.bus.emit('thread.updated', publicThread(thread));
     return thread;
+  }
+
+  refreshHelpers(threadId, run) {
+    if (run.helperEnded) return;
+    const snapshot = run.helpers.snapshot(Boolean(run.session?.bgWait && run.session?.bgIdle));
+    const key = JSON.stringify(snapshot);
+    if (key === run.helperSent) return;
+    run.helperSent = key;
+    if (snapshot) liveHelpers.set(threadId, snapshot);
+    else liveHelpers.delete(threadId);
+    if (run.helperTimer) return;
+    const wait = Math.max(0, run.helperAt + HELPER_EMIT_MS - Date.now());
+    run.helperTimer = setTimeout(() => {
+      run.helperTimer = null;
+      if (run.helperEnded) return;
+      run.helperAt = Date.now();
+      this.emitThread(threadId);
+    }, wait);
+  }
+
+  clearHelpers(threadId, run) {
+    run.helperEnded = true;
+    clearTimeout(run.helperTimer);
+    run.helperTimer = null;
+    liveHelpers.delete(threadId);
   }
 
   // After a restart: runs that were in flight are gone; waiting messages are queued again.
@@ -566,7 +593,8 @@ export class Runner {
     // What this run began with, for continuing it if a restart cuts it off.
     this.store.updateThread(threadId, { runSource: message.meta.source ?? OWNER_SOURCE, runContinues: Number(message.meta.autoContinue) || 0, runFirstId: message.id, runStallContinues: Number(message.meta.stallContinue) || 0 });
     // watch: the progress clocks of the main claude process; stalled: set by the watchdog when it kills the process.
-    const run = { handle: null, stopped: false, deleted: false, stream: null, session: null, open: new Set([message.id]), firstId: message.id, stallContinues: Number(message.meta.stallContinue) || 0, watch: null, stalled: null, limitHit: null, startedAt: new Date().toISOString() };
+    const run = { handle: null, stopped: false, deleted: false, stream: null, session: null, open: new Set([message.id]), firstId: message.id, stallContinues: Number(message.meta.stallContinue) || 0, watch: null, stalled: null, limitHit: null, startedAt: new Date().toISOString(), helperSent: 'null', helperAt: 0, helperTimer: null };
+    run.helpers = new HelperTracker({ onChange: () => this.refreshHelpers(threadId, run) });
     run.done = new Promise((resolve) => (run.markDone = resolve));
     this.active.set(threadId, run);
     this.store.updateThread(threadId, { status: 'running' });
@@ -581,6 +609,7 @@ export class Runner {
       })
       .then((outcome) => {
         this.active.delete(threadId);
+        this.clearHelpers(threadId, run);
         run.markDone();
         if (this.closed) return;
         const thread = !run.deleted && this.store.getThread(threadId);
@@ -815,7 +844,9 @@ export class Runner {
           // none of that is ours to show.
           if (session?.ended && !session.deferring) return;
           stream.handle(event);
+          run.helpers.handle(event);
           if (session) this.onLiveEvent(ctx, event);
+          this.refreshHelpers(threadId, run);
         },
       });
       if (reactionsNow) this.markNoteDelivered(threadId, reactionsNow);

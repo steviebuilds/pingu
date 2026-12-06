@@ -154,7 +154,7 @@ describe('shell tasks do not hold a run', () => {
 });
 
 describe('the CLI stopped the background tasks anyway', () => {
-  const taskText = (continuation) => /^Your background tasks died when your run ended: Probe task\. Resume them in the foreground \(run_in_background: false\) from the worktree state; check what was already done before repeating anything with side effects\.$/.test(continuation);
+  const taskText = (continuation) => /^Your background tasks died when your run ended: Probe task\. Relaunch them in the background \(run_in_background: true\) from the worktree state, then end the turn or do other work: the completion notification wakes you\. Check what was already done before repeating anything with side effects\.$/.test(continuation);
 
   test('live: continued once with the task descriptions; the second time it gives up and reports to the parent', async () => {
     await withServer({}, async (s) => {
@@ -217,7 +217,7 @@ describe('the CLI stopped the background tasks anyway', () => {
     assert.deepEqual(bgKilledTasks('Background tasks still running 9s after the last turn (shell "memwatch.sh"); stopping them.'), [], 'shells are not subagents');
     assert.deepEqual(bgKilledTasks('Background tasks still running 9s after the last turn (shell "dev server", subagent "A", subagent "B"); stopping them.'), ['A', 'B']);
     assert.equal(describeStall('bg-killed').short, 'its background tasks were stopped when the run ended');
-    assert.match(continueText({ ...describeStall('bg-killed'), lastActivity: 'x', kind: 'bg-killed', tasks: ['A', 'B'] }), /^Your background tasks died when your run ended: A; B\. Resume them in the foreground \(run_in_background: false\)/);
+    assert.match(continueText({ ...describeStall('bg-killed'), lastActivity: 'x', kind: 'bg-killed', tasks: ['A', 'B'] }), /^Your background tasks died when your run ended: A; B\. Relaunch them in the background \(run_in_background: true\)/);
     assert.match(continueText({ ...describeStall('silent', { minutes: 3 }), lastActivity: 'x', kind: 'silent' }), /^Your last run made no progress for 3 minutes\./);
   });
 });

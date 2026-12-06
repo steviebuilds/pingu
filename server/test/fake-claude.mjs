@@ -37,6 +37,11 @@
 //   WAITLOOP            after the tool call, keep emitting `sleep 60` Bash calls and their results every 50 ms, never reply
 //                       (WAITLOOP_ALWAYS: every later turn of the session does the same)
 //                       (WAITCHANGE: each result differs from the last; WAITLOOP_MS:<ms>: stop after <ms> and reply)
+//   HELPERS:<mode>~<desc>~<gatefile>,...   (stream-json) start helpers the way the real CLI reports them, in order: mode bg = a
+//                       background Agent (tool_use, background_tasks_changed, task_started, "launched" tool_result), mode fg = a foreground
+//                       Agent that is done (task_notification, tool_result) once <gatefile> exists. After the reply, each bg helper ends
+//                       (task_updated, task_notification, a shorter task list) once its gate file exists, and when the last one has ended the
+//                       notification turn (text BG_REPLY:<words_with_underscores>, default "GOT SUBAGENT FINISHED") follows. HELPER_FAIL: fg ends is_error
 //   BG_ANNOUNCE         announce a running background task (system background_tasks_changed) after the tool call
 //   LIMIT_TEXT_ON:<dir> when the config dir's basename matches: print "You've hit your session limit · resets 9pm (UTC)" as
 //                       main-thread assistant text, then hang (SUBAGENT_WORK:<ms>: show subagent progress for <ms> instead, then carry on)
@@ -368,6 +373,33 @@ async function runTurn(items, index) {
   const bgDesc = (bgSource.match(/BG_DESC:(\S+)/)?.[1] ?? 'Probe_task').replace(/_/g, ' ');
   const bgType = bgTypeOf(bgSource, 'local_agent');
   if (bgWait !== undefined || bgCeiling !== undefined) out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg1', task_type: bgType, description: bgDesc }] });
+  const helperDefs = (prompt.match(/HELPERS:(\S+)/)?.[1] ?? '')
+    .split(',')
+    .filter(Boolean)
+    .map((part, n) => {
+      const [mode, desc, gate] = part.split('~');
+      return { mode, desc: desc.replace(/_/g, ' '), gate, id: `toolu_h${n}`, task: `task_h${n}`, ended: false };
+    });
+  const helperTask = (h) => ({ task_id: h.task, run_id: `run-${h.task}`, task_type: 'local_agent', subagent_type: 'general-purpose', description: h.desc, start_time: Date.now() });
+  const helperList = () => out({ type: 'system', subtype: 'background_tasks_changed', tasks: helperDefs.filter((d) => d.mode === 'bg' && d.started && !d.ended).map(helperTask) });
+  for (const h of helperDefs) {
+    const bg = h.mode === 'bg';
+    h.started = true;
+    out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'tool_use', id: h.id, name: 'Agent', input: { description: h.desc, prompt: 'work', run_in_background: bg }, caller: { type: 'direct' } }] }, ...top });
+    if (bg) helperList();
+    out({ type: 'system', subtype: 'task_started', task_id: h.task, run_id: `run-${h.task}`, tool_use_id: h.id, description: h.desc, subagent_type: 'general-purpose', is_backgrounded: bg, spawn_depth: 1, task_type: 'local_agent', prompt: 'work' });
+    out({ type: 'user', message: { role: 'user', content: [{ type: 'text', text: 'work' }] }, parent_tool_use_id: h.id, agent_id: h.task });
+    out({ type: 'assistant', message: { model: opt('--model'), role: 'assistant', content: [{ type: 'text', text: 'subagent chatter' }] }, parent_tool_use_id: h.id });
+    out({ type: 'system', subtype: 'task_started', task_id: `${h.task}_sub`, tool_use_id: `${h.id}_sub`, description: 'inner shell', is_backgrounded: false, owned_by_subagent: true, parent_task_id: h.task, task_type: 'local_bash' });
+    if (bg) {
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: h.id, content: [{ type: 'text', text: `Async agent launched successfully.\nagentId: ${h.task}` }] }] }, parent_tool_use_id: null });
+    } else {
+      while (!existsSync(h.gate)) await sleep(10);
+      const failed = prompt.includes('HELPER_FAIL');
+      out({ type: 'system', subtype: 'task_notification', task_id: h.task, tool_use_id: h.id, status: failed ? 'failed' : 'completed', summary: 'ok' });
+      out({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: h.id, content: [{ type: 'text', text: 'report' }], ...(failed ? { is_error: true } : {}) }] }, parent_tool_use_id: null });
+    }
+  }
   const narrated = Number(prompt.match(/NARRATE_RATE_LIMIT:(\d+)/)?.[1] ?? 0);
   if (narrated) {
     // The bot itself says it hit an API rate limit (ordinary assistant text, not the CLI's notice) and waits.
@@ -485,6 +517,26 @@ async function runTurn(items, index) {
         wake?.();
       }, Number(bgWait));
     }
+  }
+  const bgHelpers = helperDefs.filter((h) => h.mode === 'bg');
+  if (bgHelpers.length) {
+    noticeScheduled = true;
+    const text = (prompt.match(/BG_REPLY:(\S+)/)?.[1] ?? 'GOT_SUBAGENT_FINISHED').replace(/_/g, ' ');
+    const watcher = setInterval(() => {
+      for (const h of bgHelpers) {
+        if (h.ended || !existsSync(h.gate)) continue;
+        h.ended = true;
+        out({ type: 'system', subtype: 'task_updated', task_id: h.task, patch: { status: 'completed', end_time: Date.now() } });
+        out({ type: 'system', subtype: 'task_notification', task_id: h.task, tool_use_id: h.id, status: 'completed', summary: 'done' });
+        helperList();
+      }
+      if (bgHelpers.every((h) => h.ended)) {
+        clearInterval(watcher);
+        noticeScheduled = false;
+        notice = { notification: true, text };
+        wake?.();
+      }
+    }, 20);
   }
   if (bgCeiling !== undefined) {
     setTimeout(() => {

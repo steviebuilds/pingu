@@ -161,8 +161,8 @@ export function describe(kind, { minutes, detail, limitMs } = {}) {
 // bg-killed: the CLI stopped the run's background tasks at the end of the run (`tasks`: their descriptions).
 export const continueText = ({ what, lastActivity, kind, tasks }) =>
   kind === 'bg-killed'
-    ? `Your background tasks died when your run ended: ${tasks?.length ? tasks.join('; ') : 'unknown'}. Resume them in the foreground (run_in_background: false) from the worktree state; check what was already done before repeating anything with side effects.`
-    : `Your last run ${what}. Last activity: ${lastActivity}. The Pingu watchdog stopped it and started this continuation. Check what is already done before repeating anything with side effects, save progress as you go, and don't sleep-wait (no sleep/poll loops; run subagents in the foreground or check on them in between real work). Carry on, or if something is blocking you, report what it is and finish.`;
+    ? `Your background tasks died when your run ended: ${tasks?.length ? tasks.join('; ') : 'unknown'}. Relaunch them in the background (run_in_background: true) from the worktree state, then end the turn or do other work: the completion notification wakes you. Check what was already done before repeating anything with side effects.`
+    : `Your last run ${what}. Last activity: ${lastActivity}. The Pingu watchdog stopped it and started this continuation. Check what is already done before repeating anything with side effects, save progress as you go, and don't sleep-wait (no sleep/poll loops; launch subagents in the background and end the turn or do other work, the completion notification wakes you). Carry on, or if something is blocking you, report what it is and finish.`;
 
 // The failure text when the continuation went wrong as well (or, for an ephemeral run, the first time).
 export const giveUpText = ({ what, lastActivity, threadId, again }) =>
