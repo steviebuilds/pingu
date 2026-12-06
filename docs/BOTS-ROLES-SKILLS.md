@@ -63,6 +63,7 @@ Bots get the data dir's `bin/` and then the engine's `bin/` on their PATH, so yo
 | `pingu-send <bot> [--title T] [--wait] [--thread ID] [--read-only] < prompt` | Start or continue a thread for a bot. Prints the thread id, or the reply with `--wait`. |
 | `pingu-react <emoji>` | React to the message being answered. |
 | `pingu-promote [--title T]` | Move a routine thread into the bot's list without flagging it. |
+| `pingu-artifact list\|show\|create\|write\|path` | Read and write the shared Markdown documents (artifacts); a stale write is merged or refused with exit 3. |
 | `pingu-note <thread-id> [--alert\|--resolve] [--title T] < text` | Post a note to a thread without a model run. |
 | `next-q` | The next unused question id, so no two threads use the same one. |
 | `queue-add <business> '<line>'` | Append a line to `queues/<business>.md`. |

@@ -51,6 +51,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
   "routine": null,           // server 1.30.0: a key of schedules.json when a routine started this thread, else null (see Routine threads)
   "promoted": false,         // server 1.30.0: false when routine is null; with a routine, false = In Routines (only under Routines), true = in its bot's list as any thread
   "promotedAt": null,        // server 1.30.0: ISO time of the promotion (the creation time for a thread promoted at creation), else null
+  "artifactId": null,        // server 2.1.0: the artifact whose side chat this thread is, else null (see Artifacts)
   "lastAlertAt": null,       // server 1.26.1: ISO time of the last push sent for an alarm thread (any alarm push, including a quiet repeat whose reply asked for the owner), else null; not set by a badge-only (quiet) push, such as the one sent while the owner is in a thread, and alarm threads never get one; the customer alarm script reads it to restart its 4-hour clock
   "createdAt": "ISO", "updatedAt": "ISO" }
 
@@ -114,6 +115,15 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 | POST | `/api/resume` | localhost only, no body | `{ pausedUntil: null }` |
 | POST | `/api/runs` | localhost only: `{ bot, text, title?, source, model?, effort?, fast?, threadId?, parentThreadId?, wait?, readOnly?, ephemeral?, quiet?, steveWaiting?, routine? }` (`steveWaiting`, server 1.36.0, `bot:<id>` sources only, 400 otherwise: the message relays the owner's ask, see Batched reports and Queue order; `routine`, server 1.30.0: see Routine threads; `readOnly`, `ephemeral`: see Read-only and ephemeral runs; `quiet`, server 1.24.0: see Alarm threads in the reply rules) | `{ threadId, messageId }`; with `wait: true`, `{ threadId, messageId, ok, reply, reportText?, deleted? }` when the run ends (`reportText`: see Child threads, only on a child run that settled earlier held turns together with its last one) |
 | POST | `/api/threads/:id/notes` | localhost only: `{ text, alert?, resolve?, title? }` (server 1.23.0; `bin/pingu-note`): see Notes | the `Thread`; 403 if not local, 404 unknown thread, 400 for a bad body or `alert` with `resolve` |
+| GET | `/api/artifacts` | `?archived=false` (default; `true`, or `all`) | `Artifact[]`, newest `updatedAt` first (server 2.1.0: see Artifacts) |
+| GET | `/api/artifacts/:id` | | `{ artifact, content }` |
+| GET | `/api/artifacts/:id/versions` | `?limit=50` (1 to 200) | `{ versions: [{ version, sha, updatedBy, createdAt, size }] }`, newest first |
+| GET | `/api/artifacts/:id/versions/:n` | | `{ version, content, updatedBy, createdAt }`; 404 for a version that was never made or has been pruned |
+| POST | `/api/artifacts` | `{ title, id?, path?, bot?, content? }` | `201` + `{ artifact, content }`; 409 for a taken id or path, or `content` with an existing file |
+| PUT | `/api/artifacts/:id` | `{ content, baseVersion, by? }` | `200` + `{ artifact, content, merged }`; `409` + `{ error: "conflict", artifact, content }` when the edits overlap; 400 without `baseVersion` |
+| PATCH | `/api/artifacts/:id` | `{ title?, bot?, archived? }` | `Artifact` |
+| DELETE | `/api/artifacts/:id` | | 204; the artifact is unregistered, its file stays on disk |
+| POST | `/api/artifacts/:id/chat` | `{ text, attachments? }` | `201` + `{ thread, message }`: posts into the artifact's side-chat thread, creating it on first use |
 
 **Sonnet to the bot's default (server 1.34.0).** A message from the owner (`POST /api/threads/:id/messages`, a question answer, or `/api/runs` with source `steve`) into a thread whose model is a Sonnet one first switches the thread to its bot's default model and effort from `bots.json`, so that turn and later ones run on it; a `thread.updated` follows. A model the owner picked (`PATCH` with a `model` that differs from the thread's current one (repeating the current model pins nothing, server 1.35.1), or `model` on `POST /api/threads` or on `/api/runs` with source `steve`) is pinned and never switched; a bot's `/api/runs` to an existing thread with an explicit `model` clears the pin. Bot, schedule and heartbeat runs never switch a thread.
 
@@ -419,6 +429,8 @@ event: message.delta      data: { threadId, messageId, text }   (append text to 
 event: message.updated    data: Message            (a message's meta changed: a voice note went from transcribing to done or failed, a question card changed state, or its reactions changed; apps replace the message by id)
 event: message.completed  data: Message            (final text of an assistant message)
 event: message.deleted    data: { threadId, id }   (drop that message; sent when an assistant message turns out to be a bare NO_REPLY)
+event: artifact.updated   data: { artifact }       (a new version by any writer, a title, bot, archived or side-chat change, or a create; apps replace the artifact by id and, for the open one, reload its content; see Artifacts)
+event: artifact.deleted   data: { id }
 event: bot.updated        data: Bot                (after a successful PATCH /api/bots/:id; apps replace the bot by id)
 event: accounts.logins    data: { logins: [Login] }   (the dead and expiring Claude logins changed; also sent when a client connects; see Dead and expiring Claude logins)
 event: ping               data: {}                 (every 20 s)
@@ -1092,6 +1104,74 @@ For a "reader" that looks at untrusted text (Drive docs, web pages, emails) and 
   Subagents that keep progressing after the text stop it from firing.
 - Every watchdog action is appended as one JSON line to `<stateDir>/pingu/watchdog.jsonl`:
   `{at, threadId, bot, kind: silent|wait-loop|timeout|exit|error|limit-text, action: continued|gave-up|rotated, minutes, lastActivity, runStallContinues}`.
+
+## Artifacts (server 2.1.0)
+
+An artifact is a versioned Markdown document the owner and the bots edit together. The content lives in a plain `.md`
+file in the data dir (the canonical copy, so bots can open it with their file tools and git tracks it); the server keeps
+a registry and the history. Apps edit it through the API; bots through `bin/pingu-artifact` or by editing the file.
+
+```jsonc
+// Artifact
+{ "id": "ideas", "title": "Ideas", "path": "ideas.md", "absPath": "<data dir>/ideas.md", "bot": "chief-of-staff",
+  "version": 7, "sha": "<sha256 hex of the content>", "size": 2345,
+  "updatedAt": "ISO", "updatedBy": "steve" | "bot:<id>" | "file",
+  "createdAt": "ISO", "chatThreadId": "thr_…" | null, "archived": false,
+  "preview": "first 140 chars of the content, whitespace collapsed, leading #s removed" }
+```
+
+- **id** is a slug (`[a-z0-9-]{1,60}`), taken from the title when not given (`plan`, then `plan-2`), unique (409).
+- **path** is relative to the data dir and defaults to `artifacts/<id>.md`. It must end in `.md`, be written canonically
+  (no `..`, `.`, empty segments or backslashes, not absolute), not lie in `state/` or `.git`, and not resolve through a
+  symlink to a place outside the data dir; otherwise 400. `POST` with an existing file and no `content` registers that
+  file where it is (version 1 is its current content); `content` with an existing file is 409; a path that is already
+  an artifact is 409. A missing file is created, with `content` or empty.
+- **bot** is the bot whose side chat this is (default: the lead bot); an unknown bot is 400.
+- **updatedBy** is `steve` for the owner (requests through Tailscale), `bot:<id>` for a bot, and `file` for an edit made
+  directly to the file. `by` in a `POST` or `PUT` body (`steve` or `bot:<id>`) is honoured for localhost callers only
+  and ignored otherwise. `absPath` is the file's absolute path on the server's host (an addition to the shared contract
+  that `pingu-artifact path` uses).
+
+### Saving: `PUT /api/artifacts/:id`
+
+Send the whole document and the `baseVersion` you edited from. Without an integer `baseVersion` the answer is 400.
+
+| Case | Result |
+|---|---|
+| `baseVersion` is the current version | the content is written (file replaced atomically) as the next version: `200 { artifact, content, merged: false }` |
+| `content` equals the current content | `200`, no new version |
+| `baseVersion` is older | a line-level three-way merge (base = that version from the history, ours = your body, theirs = the current content). A clean merge is saved as the next version: `200 { artifact, content, merged: true }`, and `content` is the merged document to show. Edits to neighbouring lines count as overlapping, as in git |
+| the merge has overlapping changes, or `baseVersion` has been pruned | `409 { error: "conflict", artifact, content }` with the current version; nothing is written. Retry with `baseVersion` set to `artifact.version` to keep your text over theirs |
+| `baseVersion` is newer than the server's | 400 |
+
+The last 200 versions of each artifact are kept.
+
+### Edits made to the file
+
+The server watches the directory of each artifact file (debounced to about 300 ms) and re-checks the file's sha on
+every read. A file whose content differs from the stored sha becomes a new version with `updatedBy: "file"` and sends
+`artifact.updated`. The server's own writes are not counted again. A file that has been deleted leaves the last version
+readable; the next `PUT` recreates it.
+
+### Side chat
+
+`POST /api/artifacts/:id/chat` with `{ text, attachments? }` posts into the artifact's side-chat thread, like
+`POST /api/threads/:id/messages`. The first call creates the thread (bot = the artifact's bot, title = the artifact's
+title, source `steve`, `artifactId` set) and stores its id as `chatThreadId`; later calls reuse it (a new one is made if the thread
+was deleted). It answers `201 { thread, message }`. Such a thread is an ordinary thread in its bot's list, with
+`artifactId` set. At the top of every prompt of a run on it the bot gets the document: title, id, absolute path,
+current version and the content (first 60 000 characters, then `(cut short)`) between `<artifact id="…" version="N">` and
+`</artifact>`, with any such tag inside the document defused, followed by how to change it (edit the file, or
+`pingu-artifact write <id> --base N < file`). The content is re-read for every turn.
+
+### Events and the tool
+
+`artifact.updated` (`{ artifact }`) goes out for every new version (API, tool, file edit), a title, bot, archived or
+side-chat change and a create; `artifact.deleted` (`{ id }`) when one is unregistered. Apps keep the artifact they have
+open in step: with no unsaved edits, reload the content; otherwise the next save merges.
+
+`bin/pingu-artifact` (`list`, `show`, `create`, `write`, `path`; exit codes 0 ok, 1 failed, 2 usage, 3 conflict, 4 no
+such artifact) talks to the localhost API; see its header comment.
 
 ## Implementation notes (server 1.0.0)
 

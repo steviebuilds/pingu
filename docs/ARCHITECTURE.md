@@ -33,7 +33,7 @@ flowchart LR
 | Runner | `server/runner.mjs`, `server/claude.mjs` | Queues runs, starts `claude`, parses its stream, applies the reply rules. |
 | Accounts | `server/accounts.mjs` | Picks the Claude login for each run and rotates when one hits its limit. See [ACCOUNTS.md](ACCOUNTS.md). |
 | Push | `server/push.mjs` | Sends alerts and badge counts through APNs. |
-| Tools for bots | `bin/` | `pingu-send`, `pingu-react`, `pingu-promote`, `pingu-note`, `next-q`, `queue-add`, `due-add`, `remind-on`, `wait-job`, `heavy`. |
+| Tools for bots | `bin/` | `pingu-send`, `pingu-react`, `pingu-promote`, `pingu-artifact`, `pingu-note`, `next-q`, `queue-add`, `due-add`, `remind-on`, `wait-job`, `heavy`. |
 | Heartbeat | `scripts/heartbeat.sh` | Hourly, model-free. Wakes the lead bot only when something changed. See [ROUTINES.md](ROUTINES.md). |
 | Routines | `schedules.json` in the data dir | Timers written by `scripts/install-timers.sh`. |
 | Noticing | `scripts/notice/` | A change feed that looks for contradictions across sources. |
