@@ -1,8 +1,9 @@
 // Run slots: one of maxRuns is kept for the Chief of Staff, and no other bot runs more than maxRunsPerBot at once.
 import assert from 'node:assert/strict';
-import { writeFileSync } from 'node:fs';
+import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { memAvailableMb } from '../runner.mjs';
 import { settled, startServer, waitFor } from './helpers.mjs';
 
 const status = async (s, id) => (await s.api('GET', `/api/threads/${id}`)).body.thread.status;
@@ -128,6 +129,73 @@ test('steveWaiting on /api/runs is a boolean and only for bot sources', async ()
     assert.equal((await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:x', source: 'schedule', steveWaiting: true })).status, 400);
     const text = await s.api('POST', '/api/runs', { bot: 'brief', text: 'SAY:x', source: 'bot:chief-of-staff', steveWaiting: 'yes' });
     assert.equal(text.status, 400);
+  } finally {
+    await s.close();
+  }
+});
+
+const MB = 1024 * 1024;
+const fakeCgroup = (root, { max, currentMb, inactiveMb = 0 }) => {
+  const dir = join(root, 'cgroup');
+  mkdirSync(dir, { recursive: true });
+  const set = ({ max: m = max, currentMb: c = currentMb, inactiveMb: i = inactiveMb }) => {
+    writeFileSync(join(dir, 'memory.max'), `${m}\n`);
+    writeFileSync(join(dir, 'memory.current'), `${c * MB}\n`);
+    writeFileSync(join(dir, 'memory.stat'), `anon 1\nfile 2\ninactive_file ${i * MB}\nshmem 3\n`);
+  };
+  set({});
+  return { dir, set };
+};
+const meminfo = (mb) => `MemAvailable: ${mb * 1024} kB\n`;
+
+test('memAvailableMb takes the smaller of system memory and cgroup headroom', async () => {
+  const s = await startServer();
+  try {
+    const cg = fakeCgroup(s.root, { max: 10_000 * MB, currentMb: 7_300, inactiveMb: 2_700 });
+    writeFileSync(s.config.memInfoFile, meminfo(5_400));
+    const config = { memInfoFile: s.config.memInfoFile, memCgroupDir: cg.dir };
+    assert.equal(Math.round(memAvailableMb(config)), 5_400, 'headroom 5400 + inactive ties with the system figure');
+    cg.set({ currentMb: 9_000, inactiveMb: 500 });
+    assert.equal(Math.round(memAvailableMb(config)), 1_500, 'cgroup headroom is lower');
+    cg.set({ max: 'max', currentMb: 9_000 });
+    assert.equal(Math.round(memAvailableMb(config)), 5_400, 'no cgroup limit: only the system figure counts');
+    assert.equal(memAvailableMb({ ...config, memCgroupDir: join(s.root, 'missing') }), 5_400, 'unreadable cgroup files are ignored');
+    assert.equal(memAvailableMb({ ...config, memCgroupDir: '' }), 5_400, 'an empty folder turns the cgroup off');
+  } finally {
+    await s.close();
+  }
+});
+
+test('a queued thread waits while the cgroup is nearly full, even with plenty of system memory', async () => {
+  const s = await startServer({ config: { minAvailableMb: 1536, memRetryMs: 150 } });
+  try {
+    const cg = fakeCgroup(s.root, { max: 10_000 * MB, currentMb: 9_500 });
+    s.config.memCgroupDir = cg.dir;
+    writeFileSync(s.config.memInfoFile, meminfo(8_000));
+    const id = await create(s, 'brief', 'SAY:after the cgroup frees');
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(await status(s, id), 'queued', '512 MB of headroom is under the 1536 MB minimum');
+    cg.set({ currentMb: 6_000 });
+    assert.equal((await settled(s, id)).messages.at(-1).text, 'after the cgroup frees');
+  } finally {
+    await s.close();
+  }
+});
+
+test('runs started in the same pass each count against the memory reading', async () => {
+  const s = await startServer({ config: { minAvailableMb: 1000, runMemMb: 500, memRetryMs: 1500 } });
+  try {
+    const gate = join(s.root, 'gate-mem');
+    writeFileSync(s.config.memInfoFile, meminfo(100));
+    const ids = [await create(s, 'acme-lead', `GATE:${gate} SAY:1`), await create(s, 'brief', `GATE:${gate} SAY:2`)];
+    assert.deepEqual(await Promise.all(ids.map((id) => status(s, id))), ['queued', 'queued']);
+    writeFileSync(s.config.memInfoFile, meminfo(1_400));
+    await waitFor(async () => (await Promise.all(ids.map((id) => status(s, id)))).includes('running'), { message: 'one run starts when memory recovers' });
+    const states = await Promise.all(ids.map((id) => status(s, id)));
+    assert.deepEqual([...states].sort(), ['queued', 'running'], '1400 - 500 is under the 1000 minimum for the second run');
+    writeFileSync(s.config.memInfoFile, meminfo(8_000));
+    writeFileSync(gate, '');
+    for (const id of ids) await settled(s, id);
   } finally {
     await s.close();
   }

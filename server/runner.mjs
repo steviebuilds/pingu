@@ -162,13 +162,42 @@ export function isUrgentReport(text) {
   return t.startsWith('FAILED:') || NEEDS_OWNER_PATTERN.test(t) || /\|\s*Q\?\d+\s*\|/.test(t) || /^ {0,3}(`{3,}|~{3,})[ \t]*question/im.test(t) || hasQuestionBlock(t);
 }
 
-export function memAvailableMb(file) {
+function meminfoAvailableMb(file) {
   try {
     const match = readFileSync(file, 'utf8').match(/^MemAvailable:\s+(\d+)\s*kB/m);
     return match ? Number(match[1]) / 1024 : Infinity;
   } catch {
     return Infinity;
   }
+}
+
+function cgroupDirOf(config) {
+  if (typeof config.memCgroupDir === 'string') return config.memCgroupDir;
+  try {
+    const line = readFileSync('/proc/self/cgroup', 'utf8').split('\n').find((l) => l.startsWith('0::'));
+    return line ? join('/sys/fs/cgroup', line.slice(3).trim()) : '';
+  } catch {
+    return '';
+  }
+}
+
+// external: the kernel counts reclaimable page cache (inactive_file) in memory.current but frees it before it OOM-kills in the cgroup.
+function cgroupHeadroomMb(dir) {
+  if (!dir) return Infinity;
+  try {
+    const max = readFileSync(join(dir, 'memory.max'), 'utf8').trim();
+    if (!/^\d+$/.test(max)) return Infinity;
+    const current = Number(readFileSync(join(dir, 'memory.current'), 'utf8').trim());
+    const inactive = Number(readFileSync(join(dir, 'memory.stat'), 'utf8').match(/^inactive_file\s+(\d+)/m)?.[1] ?? 0);
+    const bytes = Number(max) - current + inactive;
+    return Number.isFinite(bytes) ? bytes / 1048576 : Infinity;
+  } catch {
+    return Infinity;
+  }
+}
+
+export function memAvailableMb(config) {
+  return Math.min(meminfoAvailableMb(config.memInfoFile), cgroupHeadroomMb(cgroupDirOf(config)));
 }
 
 export const READ_ONLY_TOOLS = ['Read', 'Grep', 'Glob'];
@@ -405,10 +434,11 @@ export class Runner {
 
   kick() {
     if (this.closed) return;
+    let startedThisKick = 0;
     for (;;) {
       const threadId = this.nextRunnable();
       if (!threadId) return;
-      const available = memAvailableMb(this.config.memInfoFile);
+      const available = memAvailableMb(this.config) - startedThisKick * (this.config.runMemMb ?? 0);
       if (available < this.config.minAvailableMb) {
         if (!this.memTimer) {
           log(`only ${Math.round(available)} MB available; holding queued runs`);
@@ -421,6 +451,7 @@ export class Runner {
         return;
       }
       this.start(threadId);
+      startedThisKick++;
     }
   }
 
@@ -479,7 +510,7 @@ export class Runner {
     if (free <= 0) return null;
     const reserved = this.config.reservedBots ?? [this.leadBot()];
     const keep = reserved.length && this.config.maxRuns > 1 ? 1 : 0;
-    const perBot = this.config.maxRunsPerBot ?? 3;
+    const perBot = this.config.maxRunsPerBot ?? 4;
     const counts = new Map();
     for (const id of this.active.keys()) {
       const bot = this.store.getThread(id)?.bot;

@@ -133,12 +133,14 @@ export function loadConfig(env = process.env) {
     dbFile: get('PINGU_DB', join(stateDir, 'pingu', 'pingu.db')),
     claudeBin: get('PINGU_CLAUDE_BIN', 'claude'),
     systemctlBin: get('PINGU_SYSTEMCTL_BIN', 'systemctl'),
-    maxRuns: Number(get('PINGU_MAX_RUNS', 4)),
+    maxRuns: Number(get('PINGU_MAX_RUNS', 6)),
     // One of the maxRuns slots is kept for these bots (comma separated; empty = no reservation).
     reservedBots: get('PINGU_RESERVED_BOTS', who.leadBot).split(',').map((s) => s.trim()).filter(Boolean),
-    maxRunsPerBot: Number(get('PINGU_MAX_RUNS_PER_BOT', 3)),
+    maxRunsPerBot: Number(get('PINGU_MAX_RUNS_PER_BOT', 4)),
     minAvailableMb: Number(get('PINGU_MIN_AVAILABLE_MB', 1536)),
     memInfoFile: get('PINGU_MEMINFO', '/proc/meminfo'),
+    memCgroupDir: get('PINGU_MEM_CGROUP', undefined),
+    runMemMb: Number(get('PINGU_RUN_MEM_MB', 500)),
     memRetryMs: Number(get('PINGU_MEM_RETRY_MS', 30_000)),
     // Messages sent during a run go into the live claude process (stream-json input); 0 = queue them as before.
     liveInput: !/^(0|false|off|no)$/i.test(get('PINGU_LIVE_INPUT', '1')),

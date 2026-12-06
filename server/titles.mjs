@@ -125,7 +125,7 @@ export class Titler {
   }
 
   async generate(thread, message, entry) {
-    const low = this.memAvailableMb?.(this.config.memInfoFile) < this.config.minAvailableMb + MEM_HEADROOM_MB;
+    const low = this.memAvailableMb?.(this.config) < this.config.minAvailableMb + MEM_HEADROOM_MB;
     if (low) return log(`title ${thread.id} skipped: low memory`);
     const accounts = usableAccounts({ accounts: loadAccounts(this.config.dataDir), cooling: readCooling(this.config.stateDir), bot: thread.bot });
     if (!accounts.length) return log(`title ${thread.id} skipped: no account available`);

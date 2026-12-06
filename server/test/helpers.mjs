@@ -52,6 +52,8 @@ export async function startServer(overrides = {}) {
     maxRuns: 4,
     minAvailableMb: 0,
     memInfoFile: join(root, 'meminfo'),
+    memCgroupDir: '',
+    runMemMb: 0,
     memRetryMs: 100,
     runTimeoutMs: 30_000,
     compactTokens: 150_000,

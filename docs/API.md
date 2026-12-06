@@ -936,12 +936,17 @@ For a "reader" that looks at untrusted text (Drive docs, web pages, emails) and 
   unless the CLI has announced running background tasks (`background_tasks_changed`), in which
   case it is held and settled with the next result; an interim "waiting for subagents" reply
   not announced that way would be settled early.
-  At most `PINGU_MAX_RUNS` (default 4) runs at once across all threads; the rest wait as `queued`.
+  At most `PINGU_MAX_RUNS` (default 6) runs at once across all threads; the rest wait as `queued`.
   One slot always stays free for `PINGU_RESERVED_BOTS` (default `PINGU_LEAD_BOT`, itself `chief-of-staff`; empty, or
   `PINGU_MAX_RUNS=1`, turns it off), even while one of their runs is going, so the owner's Chief of
   Staff threads never wait behind lead runs. Other bots share the rest, and any one of them runs at most
-  `PINGU_MAX_RUNS_PER_BOT` (default 3) threads at once. A capped thread waits as `queued` and later
+  `PINGU_MAX_RUNS_PER_BOT` (default 4) threads at once. A capped thread waits as `queued` and later
   threads of other bots may start before it.
+  A queued run also waits while available memory is below `PINGU_MIN_AVAILABLE_MB` (default 1536). Available memory is the
+  smaller of the system's `MemAvailable` and the headroom of the server's cgroup (`memory.max` − `memory.current` + `inactive_file`,
+  only when `memory.max` is a number; `PINGU_MEM_CGROUP` overrides the cgroup folder, empty turns it off). Each run started in the same
+  pass counts `PINGU_RUN_MEM_MB` (default 500) against that reading before the next one is checked; held runs are retried every
+  `PINGU_MEM_RETRY_MS` (default 30000).
   **Queue order (server 1.36.0).** Queued threads start in this order: threads carrying the owner's ask first, then the rest, each group
   oldest waiting message first. A thread carries the owner's ask while any of its runnable queued messages has `meta.source = "steve"`
   or `meta.steveWaiting = true` (see Batched reports; restart and stall continuations keep the source, and keep `steveWaiting` only in child threads). The order only decides which
