@@ -565,6 +565,7 @@ A bot can ask the owner a multiple-choice question as a card under its reply ins
   - No, keep the Monday slot
   ```
   The due/business line is left out when neither is set. Times use `PINGU_TZ` (`UTC` when unset); the business label comes from `businesses.json` in the data directory (`{"<id>": "<label>"}`, read on each card; a missing file or an unlisted id shows the id as written); a date-only due reads `Due Fri 6 Jun`. The recommended option reads `(recommended)` when it has no reason.
+- **Held turns (server 2.3.0):** a turn held while the run waits for background helpers, or for unread input, gets the same treatment when it is held (`meta.questions`, `meta.body`, a `message.updated` event), not only the run's last reply. Card ids are registered once, so `openQuestions` counts a held card once after the run settles.
 - `message.meta.body` is the reply with the valid blocks removed (invalid ones stay, in place), runs of 3 or more blank lines collapsed to 2, trimmed; it can be `""`. A trailing `NEEDS_OWNER` line is stripped from `text` and `body` as usual.
 - `message.meta.questions` is an array in block order:
   ```jsonc

@@ -127,6 +127,32 @@ describe('a run that starts background tasks stays open for them', () => {
     });
   });
 
+  test('a held reply shows its question block as a card while the run waits and after it ends, counted once', async () => {
+    await withServer({}, async (s) => {
+      const gate = join(s.root, 'gate-cards');
+      const block = '```question\n{"id": "Q901", "title": "Ship the builder output?", "options": [{"text": "Yes, ship it", "recommended": true, "reason": "Tests pass."}, {"text": "No, hold it"}]}\n```';
+      const id = (await s.api('POST', '/api/threads', { bot: 'brief', text: `HELPERS:bg~Builder~${gate} BG_REPLY:final_report SAY:Started the builder.\n\n${block}` })).body.id;
+      const held = () => s.pingu.store.getMessages(id).find((m) => m.role === 'assistant' && m.text.includes('Started the builder.'));
+      await waitFor(() => s.pingu.runner.active.get(id)?.session?.bgWait && s.pingu.runner.active.get(id).session.bgIdle, { message: 'the hold' });
+      await waitFor(() => held()?.meta.questions, { message: 'cards on the held message' });
+      assert.deepEqual(held().meta.questions.map((q) => q.id), ['Q901']);
+      assert.equal(held().meta.body, 'Started the builder.');
+      assert.equal(held().text.includes('```question'), false);
+      const mid = (await s.api('GET', `/api/threads/${id}`)).body.thread;
+      assert.equal(mid.status, 'running');
+      assert.equal(mid.openQuestions, 1);
+
+      writeFileSync(gate, '');
+      const { messages } = await settled(s, id);
+      assert.equal(replies(messages).length, 2);
+      assert.equal(replies(messages)[1], 'final report');
+      assert.match(replies(messages)[0], /\*\*Q901 · Ship the builder output\?\*\*/);
+      assert.equal(messages.find((m) => m.text.includes('Q901 ·')).meta.questions[0].state, 'open');
+      const end = (await s.api('GET', `/api/threads/${id}`)).body.thread;
+      assert.equal(end.openQuestions, 1);
+    });
+  });
+
   test('a --wait caller gets the notification turn\'s reply', async () => {
     await withServer({}, async (s) => {
       const out = await s.api('POST', '/api/runs', { bot: 'brief', text: 'BG_WAIT:300 BG_REPLY:the_real_answer SAY:WAITING', source: 'schedule', wait: true });

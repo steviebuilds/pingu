@@ -1256,6 +1256,7 @@ export class Runner {
         // ceiling), and keep taking live input meanwhile. The reply is held like the unread case below; the turn that
         // arrives with no subagents left settles everything. (Shell tasks do not hold a run: they would pin it for hours.)
         session.heldReplies.push(heldReplyText(r, stream, this.config));
+        this.cardHeld(ctx.threadId, stream);
         session.bgHeld = r;
         session.bgIdle = true;
         if (!session.bgWait) {
@@ -1283,6 +1284,7 @@ export class Runner {
       // this turn's reply (completeTurn).
       session.pendingEntries.push(...entries);
       session.heldReplies.push(heldReplyText(r, stream, this.config));
+      this.cardHeld(ctx.threadId, stream);
       session.bgHeld = null; // this reply is no longer the latest held one; a later hold sets it again
     } else {
       session.bgHeld = null; // settled now: a clean exit later must not settle it again
@@ -1294,6 +1296,21 @@ export class Runner {
       this.completeTurn(ctx, r, [...session.pendingEntries.splice(0), ...entries], { more: true });
     }
     this.armIdleWatchdog(ctx);
+  }
+
+  cardHeld(threadId, stream) {
+    const last = stream.last;
+    const thread = this.store.getThread(threadId);
+    if (!last || !thread || isChildThread(thread) || thread.ephemeral) return;
+    const asked = parseQuestions(stripReact(last.text).text, { where: this.config });
+    if (!asked.questions.length) return;
+    const meta = { ...(this.store.getMessage(last.id)?.meta ?? {}), questions: asked.questions, body: stripNeedsOwner(asked.body).text };
+    const message = this.store.updateMessage(last.id, { text: stripNeedsOwner(asked.text).text, meta });
+    if (!message) return;
+    const reopened = this.store.registerQuestions(threadId, asked.questions.map((q) => q.id));
+    this.bus.emit('message.updated', message);
+    this.emitQuestionMessages(threadId, reopened, message.id);
+    this.emitThread(threadId);
   }
 
   // The hold for background tasks is over: log it. (A hold that ends in a kill, timeout or stall is logged by that path.)
