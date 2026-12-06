@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
@@ -105,6 +105,11 @@ export function identity(env = process.env) {
   return identityFrom((key) => env[key] ?? fileEnv[key]);
 }
 
+const isInside = (child, parent) => {
+  const rel = relative(realPath(parent), realPath(child));
+  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+};
+
 export function checkConfig(config) {
   const problems = [];
   if (!existsSync(config.dataDir)) {
@@ -112,6 +117,10 @@ export function checkConfig(config) {
   }
   if (!config.allowedLogins?.length) {
     problems.push('PINGU_ALLOWED_LOGINS is empty. Set it (environment or pingu.env in the data directory) to the Tailscale login(s) allowed to use this server, comma separated, for example PINGU_ALLOWED_LOGINS=you@example.com.');
+  }
+  const outside = [config.stateDirFromEnv && ['PINGU_STATE_DIR', config.stateDir], config.dbFromEnv && ['PINGU_DB', config.dbFile]].find((pair) => pair && !isInside(pair[1], config.dataDir));
+  if (config.insideBotRun && outside) {
+    problems.push(`This looks like a bot run (PINGU_THREAD_ID is set) and the inherited ${outside[0]} ${outside[1]} is outside the data directory ${config.dataDir}, so this server would open another server's database. Put PINGU_STATE_DIR (and PINGU_DB) inside the throwaway data directory, or start the server with a clean environment (env -i).`);
   }
   if (problems.length) throw new Error(`Pingu server cannot start:\n- ${problems.join('\n- ')}`);
 }
@@ -130,6 +139,9 @@ export function loadConfig(env = process.env) {
     dataDir,
     engineDir: ENGINE_DIR,
     stateDir,
+    stateDirFromEnv: typeof env.PINGU_STATE_DIR === 'string' && env.PINGU_STATE_DIR.trim() !== '',
+    insideBotRun: typeof env.PINGU_THREAD_ID === 'string' && env.PINGU_THREAD_ID.trim() !== '',
+    dbFromEnv: typeof env.PINGU_DB === 'string' && env.PINGU_DB.trim() !== '',
     dbFile: get('PINGU_DB', join(stateDir, 'pingu', 'pingu.db')),
     claudeBin: get('PINGU_CLAUDE_BIN', 'claude'),
     systemctlBin: get('PINGU_SYSTEMCTL_BIN', 'systemctl'),

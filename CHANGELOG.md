@@ -8,6 +8,10 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 - **Run slots:** the defaults are now 6 runs at once (`PINGU_MAX_RUNS`) and 4 per bot (`PINGU_MAX_RUNS_PER_BOT`). The memory guard also reads the server's cgroup headroom (`memory.max` - `memory.current` + `inactive_file`, `PINGU_MEM_CGROUP`) and uses the lower of that and `MemAvailable`. Each run started in the last 90 seconds (`PINGU_RUN_MEM_WINDOW_S`) counts 500 MB (`PINGU_RUN_MEM_MB`) against the reading until it has allocated, so a burst of new runs cannot all pass the check on one reading.
 
+### Fixed
+
+- **Deploy and restart no longer cut off live runs.** The server takes a lock next to its database (`<db>.server.lock`) and a second server on the same file refuses to start, so a stray `node server/index.mjs` can no longer mark live threads failed through `recover()`. A server started inside a bot run with a `PINGU_STATE_DIR` or `PINGU_DB` outside its data dir is refused. `/api/health` reports `activeRuns` (thread ids), and `scripts/deploy-server.sh` waits for the union of running threads, `activeRuns` and live `claude` children of the unit, naming each in its report.
+
 ### Added
 
 - **Big attachments (server 2.1.0):** chunked, resumable uploads (`POST/PUT/GET/DELETE /api/uploads`, 8 MiB chunks, 4 GiB limit, a 24 h sweep and a free-disk guard) that a message refers to with `{ uploadId }`. Video attachments get `ffprobe` facts and a poster frame, every stored attachment gets `size`, and the bot is told a video's size, length, dimensions and whether it is the original file.

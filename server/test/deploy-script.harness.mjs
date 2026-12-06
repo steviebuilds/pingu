@@ -2,6 +2,7 @@
 // Dry harness for scripts/deploy-server.sh --now (not part of `npm test`: it takes a few minutes because the
 // script's health check sleeps). Run it by hand after changing the script:
 //   node server/test/deploy-script.harness.mjs
+// HARNESS_ONLY=<regex> runs only the scenarios whose name matches.
 // It copies the script into a throwaway git repo, puts fake systemctl/journalctl/pingu-send first on PATH and points
 // the script at a fake Pingu API on a random port. Nothing real is touched: no restart, no deploy, no claude.
 import assert from 'node:assert/strict';
@@ -19,7 +20,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A fake API: `mode` 'new' has /api/pause and /api/resume, 'old' answers 404 to both, like a server from before them.
 function fakeApi(mode) {
-  const s = { mode, paused: false, active: [], calls: [], restarts: 0, onPause: null, failPauseAnswer: false, failUntilRestart: -1 };
+  const s = { mode, paused: false, active: [], healthActive: [], calls: [], restarts: 0, onPause: null, failPauseAnswer: false, failUntilRestart: -1 };
   const threads = () => [
     { id: 'thr_1', bot: 'brief', title: 'Morning brief', status: 'running' },
     { id: 'thr_2', bot: 'northwind-lead', title: 'Fix signup', status: 'running' },
@@ -40,7 +41,7 @@ function fakeApi(mode) {
       return json(200, {});
     }
     if ((url === '/api/health' || url === '/api/bots') && s.restarts <= s.failUntilRestart) return json(503, { ok: false });
-    if (url === '/api/health') return json(200, { ok: true, paused: s.paused ? { until: 'x', reason: 'deploy' } : null, draining: s.paused });
+    if (url === '/api/health') return json(200, { ok: true, paused: s.paused ? { until: 'x', reason: 'deploy' } : null, draining: s.paused, activeRuns: s.healthActive });
     if (url === '/api/bots') return json(200, []);
     if (url.startsWith('/api/threads')) return json(200, threads().filter((t) => s.active.includes(t.id)));
     if ((url === '/api/pause' || url === '/api/resume') && s.mode === 'old') return json(404, { error: 'not found' });
@@ -84,6 +85,7 @@ function makeRepo(apiUrl) {
     `#!/usr/bin/env bash
 case "$*" in
   *"show -p WorkingDirectory"*) if [ -f "${root}/workdir" ]; then cat "${root}/workdir"; else echo "${repo}"; fi ;;
+  *"show -p MainPID"*) cat "${root}/mainpid" 2>/dev/null || echo 0 ;;
   *"show -p ExecStart"*) cat "${root}/execstart" 2>/dev/null ;;
   *daemon-reload*) echo daemon-reload >> "${root}/systemctl.log" ;;
   *restart*) echo restart >> "${root}/systemctl.log"; curl -s -X POST "${apiUrl}/__restarted" > /dev/null ;;
@@ -92,9 +94,10 @@ esac
 exit 0
 `,
   );
+  writeFileSync(join(bin, 'ps'), `#!/usr/bin/env bash\ncat "${root}/children" 2>/dev/null\nexit 0\n`);
   writeFileSync(join(bin, 'systemd-run'), `#!/usr/bin/env bash\necho "$*" >> "${root}/systemd-run.log"\n`);
   writeFileSync(join(bin, 'journalctl'), '#!/usr/bin/env bash\necho fake journal\n');
-  for (const f of [join(repo, 'bin', 'pingu-send'), join(bin, 'systemctl'), join(bin, 'journalctl'), join(bin, 'systemd-run'), join(repo, 'scripts', 'deploy-server.sh'), join(repo, 'scripts', 'install-server.sh')]) chmodSync(f, 0o755);
+  for (const f of [join(repo, 'bin', 'pingu-send'), join(bin, 'systemctl'), join(bin, 'ps'), join(bin, 'journalctl'), join(bin, 'systemd-run'), join(repo, 'scripts', 'deploy-server.sh'), join(repo, 'scripts', 'install-server.sh')]) chmodSync(f, 0o755);
   sh(repo, 'git', 'init', '-q', '-b', 'main');
   git(repo, 'add', '.');
   git(repo, 'commit', '-q', '-m', 'init', '--no-gpg-sign');
@@ -152,6 +155,7 @@ function addUnitTemplate(c) {
 }
 
 async function scenario(name, mode, fn) {
+  if (process.env.HARNESS_ONLY && !new RegExp(process.env.HARNESS_ONLY).test(name)) return;
   const api = await fakeApi(mode);
   const c = makeRepo(api.url);
   c.api = api.url;
@@ -221,6 +225,66 @@ await scenario('timeout, action abort: lifts the pause, restarts nothing, says i
   assert.equal(lastPauseCall(api), 'POST /api/resume');
   assert.match(c.deploys(), /drain-aborted/);
   assert.match(c.read('sent.log'), /FAILED: Pingu server deploy gave up[\s\S]*nothing was restarted[\s\S]*thr_1 \(brief: Morning brief\)/);
+});
+
+const setChildren = (c, lines) => {
+  writeFileSync(join(c.root, 'mainpid'), '4100\n');
+  writeFileSync(join(c.root, 'children'), lines.map(([pid, comm]) => `${String(pid).padStart(7)} ${comm}`).join('\n') + '\n');
+};
+
+await scenario('DB says idle but health lists an active run, action abort: nothing restarts and the run is named', 'new', async (api, c) => {
+  api.active = [];
+  api.healthActive = ['thr_live'];
+  const { code } = await runDeploy(c, { PINGU_DRAIN_MAX_MIN: '1', PINGU_DRAIN_TIMEOUT_ACTION: 'abort' });
+  assert.equal(code, 1);
+  assert.equal(api.restarts, 0);
+  assert.equal(api.paused, false);
+  assert.match(c.deploys(), /drain-aborted/);
+  assert.match(c.read('sent.log'), /gave up[\s\S]*- thr_live/);
+});
+
+await scenario('DB and health say idle but a claude child is alive, action abort: nothing restarts and the pid is named', 'new', async (api, c) => {
+  api.active = [];
+  setChildren(c, [[4242, 'claude'], [4243, 'node']]);
+  const { code } = await runDeploy(c, { PINGU_DRAIN_MAX_MIN: '1', PINGU_DRAIN_TIMEOUT_ACTION: 'abort' });
+  assert.equal(code, 1);
+  assert.equal(api.restarts, 0);
+  assert.match(c.deploys(), /drain-aborted/);
+  const sent = c.read('sent.log');
+  assert.match(sent, /- claude process 4242/);
+  assert.doesNotMatch(sent, /4243/);
+});
+
+await scenario('a claude child that exits while draining: the deploy waits for it, then restarts', 'new', async (api, c) => {
+  api.active = [];
+  setChildren(c, [[4242, 'claude']]);
+  setTimeout(() => writeFileSync(join(c.root, 'children'), ''), 1500);
+  const t0 = Date.now();
+  const { code } = await runDeploy(c);
+  assert.equal(code, 0);
+  assert.ok(Date.now() - t0 >= 1500, 'waited for the child');
+  assert.equal(api.restarts, 1);
+  assert.match(c.deploys(), /drained\n.* deployed\n/);
+});
+
+await scenario('only non-claude children and an empty health list: counts as idle', 'new', async (api, c) => {
+  api.active = [];
+  setChildren(c, [[4243, 'node'], [4244, 'bash']]);
+  const { code } = await runDeploy(c);
+  assert.equal(code, 0);
+  assert.equal(api.restarts, 1);
+});
+
+await scenario('timeout, action deploy: restarts and names health runs and claude pids as interrupted', 'new', async (api, c) => {
+  api.active = [];
+  api.healthActive = ['thr_live'];
+  setChildren(c, [[4242, 'claude']]);
+  const { code } = await runDeploy(c, { PINGU_DRAIN_MAX_MIN: '1' });
+  assert.equal(code, 0);
+  assert.equal(api.restarts, 1);
+  const sent = c.read('sent.log');
+  assert.match(sent, /Interrupted by the restart[\s\S]*- thr_live/);
+  assert.match(sent, /- claude process 4242/);
 });
 
 await scenario('uncommitted changes before the pause: nothing paused, nothing restarted', 'new', async (api, c) => {

@@ -146,15 +146,21 @@ resume_runs() {
   curl -s -m 10 -X POST "$API/api/resume" > /dev/null 2>&1 || true
 }
 
-# Thread ids with a run in flight (status running; queued threads survive a restart), one per line. "?" when the
-# server doesn't answer but the unit is up (unknown, so not safe to restart). A server that is down has nothing to interrupt.
 active_runs() {
-  local out
+  local out health main_pid
   if out=$(curl -sf -m 10 "$API/api/threads?archived=all&limit=1000"); then
     printf '%s' "$out" | python3 -I -c 'import json,sys; print("\n".join(t["id"] for t in json.load(sys.stdin) if t["status"] == "running"))'
+    if health=$(curl -sf -m 10 "$API/api/health"); then
+      printf '%s' "$health" | python3 -I -c 'import json,sys; print("\n".join(i for i in json.load(sys.stdin).get("activeRuns") or [] if isinstance(i, str)))' 2> /dev/null || true
+    fi
+    main_pid=$(systemctl --user show -p MainPID --value "$UNIT" 2> /dev/null || true)
+    case "$main_pid" in '' | *[!0-9]*) main_pid=0 ;; esac
+    if [ "$main_pid" -gt 0 ]; then
+      ps -o pid=,comm= --ppid "$main_pid" 2> /dev/null | awk '$2 == "claude" { print "pid:" $1 }' || true
+    fi
   elif systemctl --user is-active --quiet "$UNIT"; then
     echo '?'
-  fi
+  fi | awk 'NF && !seen[$0]++'
 }
 
 # "id (bot: title)" lines for the given thread ids (stdin: one id per line), for the report.
@@ -168,9 +174,12 @@ import json, os, sys
 by_id = {t["id"]: t for t in json.load(sys.stdin)}
 for i in os.environ["IDS"].split():
     t = by_id.get(i)
-    print("- %s (%s: %s)" % (i, t["bot"], t["title"]) if t else "- %s" % i)'
+    if i.startswith("pid:"):
+        print("- claude process %s (no thread known)" % i[4:])
+    else:
+        print("- %s (%s: %s)" % (i, t["bot"], t["title"]) if t else "- %s" % i)'
   else
-    printf '%s\n' "$ids" | sed 's/^/- /'
+    printf '%s\n' "$ids" | sed -e 's/^pid:\(.*\)$/claude process \1/' -e 's/^/- /'
   fi
 }
 

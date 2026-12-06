@@ -83,6 +83,7 @@ A bot hands work to another bot with `pingu-send`. Inside a run, the new thread 
 - **Stalls.** A watchdog stops a run that has been silent for 20 minutes, only sleeping for 30, or stuck on background tasks for 45, continues it once, then fails it. Actions are logged to `state/pingu/watchdog.jsonl`.
 - **Usage limits.** Limit errors cool the account and the run moves to the next one.
 - **Restarts.** Runs cut off by a restart are continued when the server comes back (`PINGU_RESUME_INTERRUPTED`).
+- **One server per database.** Before it opens the database the server takes `<PINGU_DB>.server.lock`, which holds its pid. A second server pointed at the same file prints `pingu: another server (pid N) is using <file>; refusing to start` and exits 1 before `recover()` can touch any thread. A lock whose pid is dead (or is no longer a node process) is taken over, so a systemd restart works, and a clean shutdown removes the lock only if it still names that server. A server started inside a bot run (`PINGU_THREAD_ID` set) with an inherited `PINGU_STATE_DIR` or `PINGU_DB` outside its data dir is refused as well; start throwaway servers with `env -i` and a state dir inside the throwaway data dir.
 - **Context size.** Sessions auto-compact past `PINGU_COMPACT_TOKENS` (150,000), and a long-idle thread is compacted before it resumes (`PINGU_RESUME_COMPACT_TOKENS`).
 - **Titles.** A small model names new threads (`PINGU_TITLE_MODEL`).
 

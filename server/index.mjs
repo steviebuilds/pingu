@@ -1,6 +1,7 @@
 // Pingu server entry point: node --disable-warning=ExperimentalWarning server/index.mjs
 import { createPingu } from './app.mjs';
 import { VERSION, checkConfig, loadConfig } from './config.mjs';
+import { acquireServerLock } from './lock.mjs';
 
 const config = loadConfig();
 try {
@@ -9,6 +10,14 @@ try {
   console.error(`pingu: ${error.message}`);
   process.exit(1);
 }
+let releaseLock;
+try {
+  releaseLock = acquireServerLock(config.dbFile);
+} catch (error) {
+  console.error(`pingu: ${error.message}`);
+  process.exit(1);
+}
+process.on('exit', () => releaseLock());
 const pingu = createPingu(config);
 pingu.runner.recover();
 const port = await pingu.listen();

@@ -12,7 +12,7 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 |---|---|---|
 | `PINGU_DATA_DIR` | `~/.pingu` | The data dir. Environment only: it must be known before the file is read. `PINGU_CREW_DIR` is the old name and still works. Without either, a tool run through a symlink in a data dir uses that data dir; see [DATA-AND-PRIVACY.md](DATA-AND-PRIVACY.md). |
 | `PINGU_STATE_DIR` | `<data dir>/state` | Thread database, attachments, logs. |
-| `PINGU_DB` | `<state>/pingu/pingu.db` | |
+| `PINGU_DB` | `<state>/pingu/pingu.db` | One server per database file: the server locks `<db>.server.lock` (its pid) and a second one refuses to start. Inside a bot run (`PINGU_THREAD_ID` set), a `PINGU_STATE_DIR` or `PINGU_DB` from the environment that lies outside the data dir is refused; see [ARCHITECTURE.md](ARCHITECTURE.md). |
 | `PINGU_AWAY_FILE` | `~/.pingu-away` | While this file exists, scheduled work stays read-only. |
 | `PINGU_LEAK_DENYLIST` | `<data dir>/leak-denylist.txt` | Private patterns for the leak guard. Read from the environment, not from `pingu.env`. See [DATA-AND-PRIVACY.md](DATA-AND-PRIVACY.md). |
 | `LEAK_DENYLIST` | | More denylist patterns, one per line, from the environment. CI sets it from a repository secret. |
