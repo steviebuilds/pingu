@@ -715,16 +715,20 @@ struct TypingIndicator: View {
 
     var body: some View {
         if let helpers {
+            let headline = helpers.waiting ? "Waiting on \(helpers.summary)" : queued ? "Queued, waiting for a free slot" : "Thinking…"
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Text(verbatim: " ")
                         .hidden()
                         .frame(width: 26)
                         .overlay { TypingDots() }
-                    Text(verbatim: helpers.waiting ? "Waiting on \(helpers.summary)" : queued ? "Queued, waiting for a free slot" : "Thinking…")
+                    Text(verbatim: headline)
                         .lineLimit(HelperStatusLine.lineLimit)
                         .truncationMode(.tail)
                 }
+                #if os(macOS)
+                .help(helpers.waiting ? headline : helpers.summary)
+                #endif
                 if !helpers.waiting {
                     HelperStatusLine(helpers: helpers)
                         .padding(.leading, 36)
@@ -733,6 +737,8 @@ struct TypingIndicator: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .padding(.vertical, 4)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(helpers.waiting ? headline : "\(queued ? "Queued, waiting for a free slot" : "Thinking"). \(helpers.summary)")
         } else {
             HStack(spacing: 10) {
                 TypingDots()
@@ -760,6 +766,9 @@ struct HelperStatusLine: View {
             .foregroundStyle(.secondary)
             .lineLimit(Self.lineLimit)
             .truncationMode(.tail)
+            #if os(macOS)
+            .help(helpers.summary)
+            #endif
     }
 }
 
