@@ -3,14 +3,14 @@
 // The fake announces a task with BG_WAIT:<ms> (its notification turn comes <ms> later) or BG_CEILING:<ms> (it prints the
 // CLI's "stopping them" line and exits 0); see test/fake-claude.mjs.
 import assert from 'node:assert/strict';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { loadConfig } from '../config.mjs';
 import { bgKilledTasks } from '../runner.mjs';
 import { continueText, describe as describeStall } from '../stall.mjs';
-import { settled, startServer, waitFor } from './helpers.mjs';
+import { collectEvents, settled, startServer, waitFor } from './helpers.mjs';
 
 async function withServer(config, fn) {
   const s = await startServer({ config: { stallWatchdog: true, stallCheckMs: 50, tasksTmpDir: tmpdir(), ...config } });
@@ -93,6 +93,37 @@ describe('a run that starts background tasks stays open for them', () => {
       assert.equal(starts(s, id).length, 1, 'no second process');
       assert.equal(s.pingu.store.getMessage(sent.body.id).meta.deliveredLive, true);
       assert.equal(s.pingu.store.hasPending(id), false);
+    });
+  });
+
+  test('a live message sent while the run holds for a subagent is answered and streamed before the subagent ends; the notification turn then settles with the final report', async () => {
+    await withServer({}, async (s) => {
+      const gate = join(s.root, 'gate-builder');
+      const events = await collectEvents(s.url);
+      const id = (await s.api('POST', '/api/threads', { bot: 'brief', text: `HELPERS:bg~Builder~${gate} BG_REPLY:final_report SAY:started the builder` })).body.id;
+      await replied(s, id, 'started the builder');
+      await waitFor(() => s.pingu.runner.active.get(id)?.session?.bgWait && s.pingu.runner.active.get(id).session.bgIdle, { message: 'the hold' });
+      assert.equal((await s.api('GET', `/api/threads/${id}`)).body.thread.helpers.waiting, true);
+
+      const sent = await s.api('POST', `/api/threads/${id}/messages`, { text: 'SAY:live answer' });
+      await replied(s, id, 'live answer');
+      assert.equal(existsSync(gate), false, 'the subagent is still running when the answer is stored');
+      const mid = (await s.api('GET', `/api/threads/${id}`)).body;
+      assert.equal(mid.thread.status, 'running');
+      assert.deepEqual(mid.thread.helpers.items.map((i) => i.state), ['running']);
+      assert.equal(mid.thread.helpers.waiting, true, 'held again after the live turn');
+      assert.equal(s.pingu.store.getMessage(sent.body.id).meta.deliveredLive, true);
+      assert.equal(starts(s, id).length, 1, 'one process the whole time');
+      const streamed = events.events.filter((e) => e.type === 'message.completed' && e.data.threadId === id && e.data.role === 'assistant').map((e) => e.data.text);
+      assert.deepEqual(streamed, ['started the builder', 'live answer'], 'streamed to the apps before the subagent finished');
+
+      writeFileSync(gate, '');
+      const { messages } = await settled(s, id);
+      assert.deepEqual(replies(messages), ['started the builder', 'live answer', 'final report']);
+      assert.equal(messages.filter((m) => m.role === 'error').length, 0);
+      assert.equal(starts(s, id).length, 1);
+      assert.deepEqual(kinds(s), [['bg-wait', 'holding'], ['bg-wait', 'finished']]);
+      await events.stop();
     });
   });
 

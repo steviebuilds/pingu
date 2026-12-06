@@ -51,6 +51,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
   "routine": null,           // server 1.30.0: a key of schedules.json when a routine started this thread, else null (see Routine threads)
   "promoted": false,         // server 1.30.0: false when routine is null; with a routine, false = In Routines (only under Routines), true = in its bot's list as any thread
   "promotedAt": null,        // server 1.30.0: ISO time of the promotion (the creation time for a thread promoted at creation), else null
+  "helpers": null,           // server 2.3.0: the helpers (subagents, background shells) a live run has started, else null (see Helper status)
   "artifactId": null,        // server 2.2.0: the artifact whose side chat this thread is, else null (see Artifacts)
   "lastAlertAt": null,       // server 1.26.1: ISO time of the last push sent for an alarm thread (any alarm push, including a quiet repeat whose reply asked for the owner), else null; not set by a badge-only (quiet) push, such as the one sent while the owner is in a thread, and alarm threads never get one; the customer alarm script reads it to restart its 4-hour clock
   "createdAt": "ISO", "updatedAt": "ISO" }
@@ -1078,7 +1079,7 @@ For a "reader" that looks at untrusted text (Drive docs, web pages, emails) and 
   time per chain (and never on an ephemeral thread), the thread is
   **continued once**: an `activity` line "Watchdog: <what> (last: <last tool activity> at HH:MM <city>); stopped and
   continuing" and a user message (`meta.stallContinue: 1`, same `meta.source` as the run) that says what happened, what
-  the last activity was, to check what is already done before repeating side effects, and not to sleep-wait. The thread
+  the last activity was, to check what is already done before repeating side effects, and not to sleep-wait (to launch subagents in the background and end the turn or do other work). The thread
   goes back to `queued` and runs it in the same session: no `error` message, no `failed`, no `needsYou`, no report to a
   parent, and messages that arrived meanwhile run after it. `--wait` callers on the stopped run's messages receive the
   continuation's reply. `stallContinue` messages are not the owner's (they don't clear `needsYou` or count as the owner's replies).
@@ -1179,6 +1180,35 @@ such artifact) talks to the localhost API; see its header comment. `write <id> -
 version the content was edited from (exit 2 without it), so a blind overwrite is not possible: a stale base is merged or
 refused (exit 3) like any `PUT`. `show <id>` prints the Markdown on stdout and `version N` on stderr; `show <id> --json`
 prints `{ artifact, content }` with `artifact.version`.
+
+## Helper status (server 2.3.0)
+
+`Thread.helpers` tells the apps, live, which helpers a running thread is waiting on. It is `null` when the thread has no
+live run or the run has started no helpers; otherwise
+
+```jsonc
+{ "waiting": false,           // true when the bot's own turn has ended and the run only holds for helpers
+  "items": [
+    { "id": "toolu_01…",      // the Agent or background Bash tool_use id (the CLI task id when only that is known)
+      "description": "critic", // the tool's input.description (a Bash command, cut to 60 characters, when it has none)
+      "kind": "agent" | "shell",
+      "background": true,      // false for a foreground Agent call
+      "state": "running" | "done" | "failed",
+      "startedAt": "ISO", "endedAt": "ISO" | null } ] }
+```
+
+- Items keep their start order. A finished helper stays in the list as `done` (or `failed`) until the run ends.
+- Sources, from the CLI's stream: a top-level `Agent` (older CLIs `Task`) tool call, or a `Bash` call with
+  `run_in_background: true`, adds an item. A foreground Agent is done when its `tool_result` arrives (`failed` on
+  `is_error`). A background helper's `tool_result` only says it launched: it stays `running` until the CLI's
+  `task_notification` or `task_updated` says it ended, or `background_tasks_changed` stops listing it. A task only the
+  list knows becomes an item too. Subagent traffic (`parent_tool_use_id`, `owned_by_subagent`) adds nothing.
+- `waiting` is the run's background hold (see Run behaviour): the turn's result is held with stdin open for a running
+  subagent, and a live owner message sent meanwhile is written, answered and streamed as usual. Shell tasks never hold a run.
+- Every change goes out as `event: thread.updated` with the full Thread, at most one per 500 ms (the latest state goes out
+  with the trailing one). `GET /api/threads` and `GET /api/threads/:id` carry the field too.
+- When the run ends by any path (settled, stopped, failed, killed, watchdog, restart) `helpers` goes back to `null` with a
+  `thread.updated`. The state lives in memory only. Older apps ignore the field.
 
 ## Implementation notes (server 1.0.0)
 
