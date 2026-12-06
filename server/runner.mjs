@@ -820,7 +820,7 @@ export class Runner {
       const session = live
         ? {
             bgTasks: 0, bgAgents: 0, bgAgentNames: [], agentKill: false, bgWait: null, bgIdle: false, bgHeld: null, bgIdleTimer: null, accepting: true, ended: false, deferring: false, crashed: null, rotate: null, last: null, watchdog: false, idleTimer: null,
-            pendingResult: null, pendingEntries: [], heldReplies: [], turn: [], cost: 0, turnStarted: Date.now(), deadline,
+            pendingResult: null, pendingEntries: [], heldReplies: [], carded: new Set(), turn: [], cost: 0, turnStarted: Date.now(), deadline,
             sourceClass: sourceClass(batch[0]),
             queue: batch.map((m) => ({ message: m, uuid: randomUUID(), live: false })),
           }
@@ -1256,7 +1256,7 @@ export class Runner {
         // ceiling), and keep taking live input meanwhile. The reply is held like the unread case below; the turn that
         // arrives with no subagents left settles everything. (Shell tasks do not hold a run: they would pin it for hours.)
         session.heldReplies.push(heldReplyText(r, stream, this.config));
-        this.cardHeld(ctx.threadId, stream);
+        this.cardHeld(ctx.threadId, stream, session);
         session.bgHeld = r;
         session.bgIdle = true;
         if (!session.bgWait) {
@@ -1284,7 +1284,7 @@ export class Runner {
       // this turn's reply (completeTurn).
       session.pendingEntries.push(...entries);
       session.heldReplies.push(heldReplyText(r, stream, this.config));
-      this.cardHeld(ctx.threadId, stream);
+      this.cardHeld(ctx.threadId, stream, session);
       session.bgHeld = null; // this reply is no longer the latest held one; a later hold sets it again
     } else {
       session.bgHeld = null; // settled now: a clean exit later must not settle it again
@@ -1298,15 +1298,16 @@ export class Runner {
     this.armIdleWatchdog(ctx);
   }
 
-  cardHeld(threadId, stream) {
+  cardHeld(threadId, stream, session) {
     const last = stream.last;
     const thread = this.store.getThread(threadId);
-    if (!last || !thread || isChildThread(thread) || thread.ephemeral) return;
+    if (!last || session.carded.has(last.id) || !thread || isChildThread(thread) || thread.ephemeral) return;
     const asked = parseQuestions(stripReact(last.text).text, { where: this.config });
     if (!asked.questions.length) return;
     const meta = { ...(this.store.getMessage(last.id)?.meta ?? {}), questions: asked.questions, body: stripNeedsOwner(asked.body).text };
     const message = this.store.updateMessage(last.id, { text: stripNeedsOwner(asked.text).text, meta });
     if (!message) return;
+    session.carded.add(last.id);
     const reopened = this.store.registerQuestions(threadId, asked.questions.map((q) => q.id));
     this.bus.emit('message.updated', message);
     this.emitQuestionMessages(threadId, reopened, message.id);
@@ -1530,6 +1531,7 @@ export class Runner {
     } catch (error) {
       log(`reply-check: ${threadId} not checked: ${error.message}`);
     }
+    const carded = this.active.get(threadId)?.session?.carded ?? new Set();
     const child = isChildThread(thread) || thread.ephemeral;
     const scripted = consumed.some((m) => ['heartbeat', 'schedule'].includes(m.meta?.source) && !m.meta.quiet);
     const alarm = !child && isAlarm(thread) && (this.store.countUserMessages(threadId) === 1 || scripted);
@@ -1569,7 +1571,7 @@ export class Runner {
       if (reply.needsYou && !child) meta = { ...meta, flaggedBy: reply.flaggedBy };
       if (reply.questions && !child) {
         meta = { ...meta, questions: reply.questions, body: reply.body };
-        reopened = this.store.registerQuestions(threadId, reply.questions.map((q) => q.id));
+        if (!(stream.last && carded.has(stream.last.id))) reopened = this.store.registerQuestions(threadId, reply.questions.map((q) => q.id));
       }
       // The stream's message may be gone (its block was a bare NO_REPLY but the final reply isn't): store it anew.
       if (stream.last) message = this.store.updateMessage(stream.last.id, { text: reply.text, meta });
@@ -1587,9 +1589,10 @@ export class Runner {
     if (reply.noReply || (message && reply.text)) this.dropRejected(threadId, stream, reply.noReply);
     // Older cards of a question that was answered and is asked again are open again.
     this.emitQuestionMessages(threadId, reopened, message?.id);
+    const heldOpen = !child && carded.size > 0 && this.store.openQuestionCount(threadId) > 0;
     const keepFlag = !child && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
     const unarchive = quietOnly && reply.needsYou && thread.archived;
-    this.store.updateThread(threadId, (reply.noReply && !alarm) || child ? { status: idle } : { status: idle, unread: true, needsYou: reply.needsYou || keepFlag, ...(unarchive ? { archived: false } : {}) });
+    this.store.updateThread(threadId, (reply.noReply && !alarm && !heldOpen) || child ? { status: idle } : { status: idle, unread: true, needsYou: reply.needsYou || keepFlag || heldOpen, ...(unarchive ? { archived: false } : {}) });
     log(`run ${threadId} done (${meta.account}, ${Math.round((meta.durationMs ?? 0) / 1000)}s, $${(meta.costUsd ?? 0).toFixed(3)})`);
     const noReply = reply.noReply && !alarm;
     // `quiet`: nothing from this turn may push (the thread may still be flagged by an earlier push, which isn't news).

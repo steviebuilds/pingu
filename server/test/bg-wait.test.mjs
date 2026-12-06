@@ -150,6 +150,21 @@ describe('a run that starts background tasks stays open for them', () => {
       assert.equal(messages.find((m) => m.text.includes('Q901 ·')).meta.questions[0].state, 'open');
       const end = (await s.api('GET', `/api/threads/${id}`)).body.thread;
       assert.equal(end.openQuestions, 1);
+      assert.equal(end.needsYou, true, 'the held card flags the thread at the settle');
+    });
+  });
+
+  test('a held card answered during the hold stays answered when the held result settles the run', async () => {
+    await withServer({ liveIdleMs: 800 }, async (s) => {
+      const block = '```question\n{"id": "Q902", "title": "Ship it?", "options": [{"text": "Yes, ship it"}, {"text": "No, hold it"}]}\n```';
+      const id = (await s.api('POST', '/api/runs', { bot: 'brief', text: `BG_WAIT:1500 BG_QUIET SAY:Started.\n\n${block}`, source: 'schedule' })).body.threadId;
+      await waitFor(() => s.pingu.runner.active.get(id)?.session?.bgIdle && s.pingu.store.getMessages(id).some((m) => m.meta.questions), { message: 'the held card' });
+      const answered = await s.api('POST', `/api/threads/${id}/questions/Q902/answer`, { option: 0 });
+      assert.equal(answered.status, 201);
+      await waitFor(() => !s.pingu.runner.active.has(id) && s.pingu.store.getThread(id).status === 'idle', { message: 'the run and the queued answer settled' });
+      const card = s.pingu.store.getMessages(id).find((m) => m.meta.questions)?.meta.questions[0];
+      assert.equal(card.state, 'answered');
+      assert.equal(s.pingu.store.getThread(id).openQuestions, 0);
     });
   });
 
