@@ -132,6 +132,11 @@ struct ComposerView: View {
             .onReceive(NotificationCenter.default.publisher(for: .pinguDebugComposerSend)) { _ in
                 send()
             }
+            .onReceive(NotificationCenter.default.publisher(for: .pinguDebugAttachVideo)) { note in
+                guard let path = note.object as? String else { return }
+                let key = key
+                Task { store.addAttachments(await AttachmentLoader.files(urls: [URL(fileURLWithPath: path)]), to: key) }
+            }
             #endif
             .onChange(of: text) { _, value in
                 store.drafts[key] = value.isEmpty ? nil : value
@@ -143,11 +148,21 @@ struct ComposerView: View {
                 focusToken += 1
             }
             #if os(iOS)
-            .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 6, matching: .images)
+            .photosPicker(isPresented: $showPhotoPicker, selection: $photoItems, maxSelectionCount: 6,
+                          matching: .any(of: [.images, .videos]), preferredItemEncoding: .current)
             .onChange(of: photoItems) { _, items in
                 guard !items.isEmpty else { return }
+                let key = key
                 Task {
                     for item in items {
+                        if item.supportedContentTypes.contains(where: { VideoImport.isVideo($0) }) {
+                            if let movie = try? await item.loadTransferable(type: PickedMovie.self) {
+                                store.addAttachments([await VideoImport.attachment(for: movie.file)], to: key)
+                            } else {
+                                store.showToast("Couldn't load that video.")
+                            }
+                            continue
+                        }
                         if let data = try? await item.loadTransferable(type: Data.self),
                            let attachment = await AttachmentLoader.loadImage(data: data, name: "Photo", type: item.supportedContentTypes.first) {
                             store.addAttachments([attachment], to: key)
@@ -208,6 +223,9 @@ struct ComposerView: View {
             if !attachments.isEmpty {
                 attachmentStrip
             }
+            if let progress = store.uploadProgress[key] {
+                UploadBar(progress: progress) { store.cancelUpload(key) }
+            }
             if !voice.isActive {
                 input
             }
@@ -239,6 +257,8 @@ struct ComposerView: View {
                             preview(attachment)
                         }, onRemove: {
                             store.removeAttachment(attachment.id, from: key)
+                        }, onCompress: { on in
+                            store.setCompress(on, attachment: attachment.id, in: key)
                         })
                         .id(attachment.id)
                     }
@@ -264,6 +284,10 @@ struct ComposerView: View {
                 attachmentStrip
                     .padding(.horizontal, 4)
                     .transition(.opacity)
+            }
+            if let progress = store.uploadProgress[key] {
+                UploadBar(progress: progress) { store.cancelUpload(key) }
+                    .padding(.horizontal, 8)
             }
             VStack(alignment: .leading, spacing: voice.isActive ? 0 : 6) {
                 // The field stays in the tree (and focused) while a note is recorded, so the keyboard doesn't jump
@@ -651,7 +675,7 @@ struct ComposerView: View {
             case .thread(let id):
                 ok = await store.send(text: body, attachments: files, to: id)
             case .new(let botID):
-                ok = await store.createThread(bot: botID, text: body, model: model, effort: effort, fast: fast, attachments: files) != nil
+                ok = await store.createThread(bot: botID, text: body, model: model, effort: effort, fast: fast, attachments: files, uploadKey: mode.draftKey) != nil
             }
             sending = false
             if ok {
@@ -753,10 +777,15 @@ struct AttachmentChip: View {
     var isLanding = false
     let onPreview: () -> Void
     let onRemove: () -> Void
+    var onCompress: (Bool) -> Void = { _ in }
 
     var body: some View {
         #if os(iOS)
-        tile
+        if let video = attachment.video {
+            videoTile(video)
+        } else {
+            tile
+        }
         #else
         HStack(spacing: 8) {
             // Thumbnail and name open the preview; the remove button beside them doesn't.
@@ -776,9 +805,10 @@ struct AttachmentChip: View {
                             .font(.caption.weight(.medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
-                        Text(ByteCountFormatter.string(fromByteCount: Int64(attachment.data.count), countStyle: .file))
+                        Text(sizeText)
                             .font(.caption2)
                             .foregroundStyle(.secondary)
+                            .monospacedDigit()
                     }
                     .frame(maxWidth: 140, alignment: .leading)
                 }
@@ -789,6 +819,13 @@ struct AttachmentChip: View {
             #if os(macOS)
             .help("Preview")
             #endif
+
+            if attachment.video != nil {
+                Toggle("Compress", isOn: compressBinding)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+            }
 
             Button(action: onRemove) {
                 Image(systemName: "xmark.circle.fill")
@@ -859,11 +896,78 @@ struct AttachmentChip: View {
     @ScaledMetric(relativeTo: .body) private var side = 64
     /// Scales with Dynamic Type, but not so far that a few photos fill a small phone's screen.
     private var tileSide: CGFloat { min(side, 96) }
+
+    private func videoTile(_ video: PendingVideo) -> some View {
+        ZStack(alignment: .topTrailing) {
+            HStack(spacing: 10) {
+                Button(action: onPreview) {
+                    VideoPoster(poster: video.poster, duration: video.durationSec, compact: true)
+                        .frame(width: tileSide, height: tileSide)
+                        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+                        .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Preview \(attachment.name)")
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(sizeText)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .contentTransition(.numericText())
+                    Toggle("Compress", isOn: compressBinding)
+                        .toggleStyle(.button)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
+                        .controlSize(.small)
+                        .font(.caption.weight(.medium))
+                }
+                .padding(.trailing, 14)
+            }
+            .padding(6)
+            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .padding(.top, 8)
+            .padding(.trailing, 8)
+            .animation(.snappy, value: video.compress)
+
+            Button(action: onRemove) {
+                Image(systemName: "xmark.circle.fill")
+                    .font(.title3)
+                    .dynamicTypeSize(...DynamicTypeSize.xxLarge)
+                    .symbolRenderingMode(.palette)
+                    .foregroundStyle(.white, Color.black.opacity(0.7))
+                    .background(Circle().fill(Color(.systemBackground)).padding(2))
+                    .frame(width: 30, height: 30)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .offset(x: 4, y: -2)
+            .accessibilityLabel("Remove \(attachment.name)")
+        }
+    }
     #endif
+
+    private var compressBinding: Binding<Bool> {
+        Binding(get: { attachment.video?.compress ?? false }, set: { onCompress($0) })
+    }
+
+    private var sizeText: String {
+        guard let video = attachment.video else {
+            return ByteCountFormatter.string(fromByteCount: attachment.size, countStyle: .file)
+        }
+        if video.compress, video.durationSec > 0 {
+            let estimate = min(video.size, Int64(Double(VideoCompressor.bitRate + 128_000) / 8 * video.durationSec))
+            return "≈ " + ByteCountFormatter.string(fromByteCount: estimate, countStyle: .file)
+        }
+        return ByteCountFormatter.string(fromByteCount: video.size, countStyle: .file)
+    }
 
     private var thumbnail: some View {
         Group {
-            if attachment.isImage, let image = PlatformImage.image(attachment.data) {
+            if let video = attachment.video {
+                VideoPoster(poster: video.poster, duration: nil, compact: true)
+            } else if attachment.isImage, let image = PlatformImage.image(attachment.data) {
                 image
                     .resizable()
                     .scaledToFill()

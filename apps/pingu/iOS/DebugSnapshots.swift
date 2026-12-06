@@ -186,6 +186,27 @@ enum DebugSnapshots {
             NotificationCenter.default.post(name: .pinguDebugComposerSend, object: nil)
             fields["composer"] = composerState
         case "composer": fields["composer"] = composerState
+        case "attachvideo": NotificationCenter.default.post(name: .pinguDebugAttachVideo, object: argument)
+        case "videocompress":
+            for (key, list) in store.draftAttachments {
+                for attachment in list where attachment.isVideo { store.setCompress(argument != "off", attachment: attachment.id, in: key) }
+            }
+        case "videos":
+            fields["drafts"] = store.draftAttachments.mapValues { list in
+                list.map { "\($0.name) \($0.size) compress=\($0.video?.compress ?? false) dur=\($0.video?.durationSec ?? 0) poster=\($0.video?.poster?.count ?? 0)" }
+            }
+            fields["uploads"] = store.uploadProgress.mapValues { $0.fraction }
+            let shownID: String? = if case .thread(let id) = store.selection { id } else { nil }
+            fields["sent"] = (shownID.map { store.messageList($0).items } ?? []).flatMap { message in
+                (message.meta?.attachments ?? []).filter { $0.video != nil }.map {
+                    "\(message.id) \($0.name) size=\($0.size ?? 0) sha=\($0.sha256 ?? "") poster=\($0.video?.posterUrl ?? "")"
+                }
+            }
+            fields["presented"] = keyWindow?.rootViewController.map { root in
+                var top: UIViewController? = root
+                while let next = top?.presentedViewController { top = next }
+                return top.map { String(describing: type(of: $0)) } ?? "none"
+            } ?? "none"
         case "shot": snapshot(argument)
         case "shotall": snapshot(argument, allWindows: true)
         case "scrollers":

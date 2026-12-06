@@ -17,9 +17,12 @@ struct PendingAttachment: Identifiable, Hashable {
     var voice: VoicePayload?
     /// The recording on this device, kept until the sent note can reuse it for playback.
     var localFile: URL?
+    var video: PendingVideo?
 
     var isImage: Bool { mime.hasPrefix("image/") }
     var isVoice: Bool { voice != nil }
+    var isVideo: Bool { video != nil }
+    var size: Int64 { video?.size ?? Int64(data.count) }
     var payload: AttachmentPayload { AttachmentPayload(name: name, mime: mime, dataBase64: data.base64EncodedString(), voice: voice) }
 
     /// A finished recording as an attachment.
@@ -34,16 +37,24 @@ struct PendingAttachment: Identifiable, Hashable {
         guard !attachments.isEmpty else { return nil }
         return await Task.detached(priority: .userInitiated) { attachments.map(\.payload) }.value
     }
+
+    static func video(_ video: PendingVideo, name: String, mime: String) -> PendingAttachment {
+        PendingAttachment(name: name, mime: mime, data: Data(), video: video)
+    }
 }
 
 /// What a load produced: the attachments, plus the names of any left out for size.
 struct AttachmentBatch: Sendable {
     var attachments: [PendingAttachment] = []
     var tooLarge: [String] = []
+    var videosTooLarge: [String] = []
+
+    var isEmpty: Bool { attachments.isEmpty && tooLarge.isEmpty && videosTooLarge.isEmpty }
 
     mutating func append(_ other: AttachmentBatch) {
         attachments.append(contentsOf: other.attachments)
         tooLarge.append(contentsOf: other.tooLarge)
+        videosTooLarge.append(contentsOf: other.videosTooLarge)
     }
 }
 
@@ -65,7 +76,9 @@ enum AttachmentLoader {
     // MARK: Async entry points
 
     static func files(urls: [URL]) async -> AttachmentBatch {
-        await Task.detached(priority: .userInitiated) { filesSync(urls: urls) }.value
+        var batch = await Task.detached(priority: .userInitiated) { filesSync(urls: urls) }.value
+        batch.attachments = await VideoImport.described(batch.attachments)
+        return batch
     }
 
     static func loadImage(data: Data, name: String, type: UTType?) async -> PendingAttachment? {
@@ -77,6 +90,10 @@ enum AttachmentLoader {
         for provider in providers {
             if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
                 if let url = await loadURL(provider) { out.append(await files(urls: [url])) }
+                continue
+            }
+            if let typeID = provider.registeredTypeIdentifiers.first(where: { VideoImport.isVideo(UTType($0)) }) {
+                if let file = await loadMovie(provider, typeID) { out.attachments.append(await VideoImport.attachment(for: file)) }
                 continue
             }
             if let typeID = provider.registeredTypeIdentifiers.first(where: { UTType($0)?.conforms(to: .image) == true }),
@@ -95,6 +112,14 @@ enum AttachmentLoader {
         for url in urls {
             let scoped = url.startAccessingSecurityScopedResource()
             defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+            if VideoImport.isVideo(UTType(filenameExtension: url.pathExtension)) {
+                if VideoImport.fileSize(url) > VideoImport.maxBytes {
+                    batch.videosTooLarge.append(url.lastPathComponent)
+                } else if let video = VideoImport.importSync(url) {
+                    batch.attachments.append(video)
+                }
+                continue
+            }
             // Check the size first so a huge file is never read into memory.
             if let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize, size > maxBytes {
                 batch.tooLarge.append(url.lastPathComponent)
@@ -160,6 +185,14 @@ enum AttachmentLoader {
         }
     }
 
+    private static func loadMovie(_ provider: NSItemProvider, _ type: String) async -> URL? {
+        await withCheckedContinuation { continuation in
+            _ = provider.loadFileRepresentation(forTypeIdentifier: type) { url, _ in
+                continuation.resume(returning: url.flatMap { VideoImport.copyIn($0) })
+            }
+        }
+    }
+
     private static func loadData(_ provider: NSItemProvider, _ type: String) async -> Data? {
         await withCheckedContinuation { continuation in
             _ = provider.loadDataRepresentation(forTypeIdentifier: type) { data, _ in continuation.resume(returning: data) }
@@ -175,7 +208,8 @@ enum AttachmentPreview {
 
     /// Writes the data off the main actor. Nil if the file couldn't be written.
     static func write(_ attachment: PendingAttachment) async -> URL? {
-        await Task.detached(priority: .userInitiated) { writeSync(attachment) }.value
+        if let video = attachment.video { return video.file }
+        return await Task.detached(priority: .userInitiated) { writeSync(attachment) }.value
     }
 
     /// Moves a downloaded file (an image from a bot reply) into a folder of its own under PinguPreview, named

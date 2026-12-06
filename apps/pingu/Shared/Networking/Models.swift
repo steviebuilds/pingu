@@ -199,16 +199,20 @@ struct MessageAttachmentRef: Codable, Hashable {
     var url: String?
     /// Set on a voice note: its length, waveform and transcript.
     var voice: VoiceMeta?
+    var size: Int64?
+    var sha256: String?
+    var video: VideoMeta?
     var localFile: URL?
 
-    private enum CodingKeys: String, CodingKey { case name, mime, path, url, voice }
+    private enum CodingKeys: String, CodingKey { case name, mime, path, url, voice, size, sha256, video }
 
-    init(name: String, mime: String? = nil, path: String? = nil, url: String? = nil, voice: VoiceMeta? = nil, localFile: URL? = nil) {
+    init(name: String, mime: String? = nil, path: String? = nil, url: String? = nil, voice: VoiceMeta? = nil, video: VideoMeta? = nil, localFile: URL? = nil) {
         self.name = name
         self.mime = mime
         self.path = path
         self.url = url
         self.voice = voice
+        self.video = video
         self.localFile = localFile
     }
 
@@ -220,7 +224,19 @@ struct MessageAttachmentRef: Codable, Hashable {
         url = try? c.decodeIfPresent(String.self, forKey: .url)
         // A malformed voice block costs the bubble, not the whole message.
         voice = try? c.decodeIfPresent(VoiceMeta.self, forKey: .voice)
+        size = try? c.decodeIfPresent(Int64.self, forKey: .size)
+        sha256 = try? c.decodeIfPresent(String.self, forKey: .sha256)
+        video = try? c.decodeIfPresent(VideoMeta.self, forKey: .video)
     }
+}
+
+struct VideoMeta: Codable, Hashable {
+    var original: Bool?
+    var durationSec: Double?
+    var width: Int?
+    var height: Int?
+    var codec: String?
+    var posterUrl: String?
 }
 
 /// `meta.attachments[i].voice` on a voice note. Every field is optional so an older or newer server never breaks decoding.
@@ -873,22 +889,6 @@ struct IDRef: Decodable {
 struct MessageRef: Decodable {
     var threadId: String
     var id: String
-}
-
-struct AttachmentPayload: Codable, Hashable {
-    var name: String
-    var mime: String
-    var dataBase64: String
-    /// Set on a voice note (the server transcribes it): its length and waveform.
-    var voice: VoicePayload?
-}
-
-/// What a voice note sends along with its audio.
-struct VoicePayload: Codable, Hashable, Sendable {
-    var durationSec: Double
-    /// At most 120 values from 0 to 1.
-    var levels: [Double]
-    var diag: String? = nil
 }
 
 struct CreateThreadBody: Encodable {

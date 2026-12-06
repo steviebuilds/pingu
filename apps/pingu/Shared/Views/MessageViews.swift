@@ -43,7 +43,10 @@ struct UserMessageView: View {
     private var bubble: some View {
         VStack(alignment: .trailing, spacing: 6) {
             if let attachments = message.meta?.attachments, !attachments.isEmpty {
-                let files = attachments.filter { $0.voice == nil }
+                let files = attachments.filter { $0.voice == nil && $0.video == nil }
+                ForEach(Array(attachments.filter { $0.video != nil }.enumerated()), id: \.offset) { _, video in
+                    SentVideoTile(message: message, ref: video)
+                }
                 // Pictures as thumbnails that open full size; other files as name chips.
                 let pictures = files.compactMap { ref in
                     ref.isImage ? store.attachmentURL(ref, threadID: message.threadId).map { (url: $0, name: ref.name) } : nil

@@ -266,6 +266,120 @@ final class APIClient: Sendable {
         return file
     }
 
+    func createUpload(_ body: UploadCreateBody) async throws -> UploadStatus {
+        do {
+            let data = try await raw("POST", "/api/uploads", body: body)
+            return try JSONDecoder().decode(UploadStatus.self, from: data)
+        } catch let error as APIError where error.status == 404 {
+            throw APIError(status: 404, message: "Sending videos needs Pingu server 2.1.0")
+        }
+    }
+
+    func uploadStatus(_ id: String) async throws -> UploadStatus {
+        let data = try await raw("GET", "/api/uploads/\(Self.segment(id))", encodedPath: true)
+        return try JSONDecoder().decode(UploadStatus.self, from: data)
+    }
+
+    func deleteUpload(_ id: String) async {
+        let path = "/api/uploads/\(Self.segment(id))"
+        do {
+            try await raw("DELETE", path, encodedPath: true)
+        } catch let error as APIError where error.status == 409 {
+            try? await Task.sleep(for: .seconds(2))
+            _ = try? await raw("DELETE", path, encodedPath: true)
+        } catch {}
+    }
+
+    func putChunk(_ id: String, offset: Int64, data: Data) async throws -> (status: Int, upload: UploadStatus?) {
+        guard hasServer else { throw APIError.noServer }
+        var request = URLRequest(url: url(encodedPath: "/api/uploads/\(Self.segment(id))"))
+        request.httpMethod = "PUT"
+        request.timeoutInterval = Self.chunkTimeout
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue(String(offset), forHTTPHeaderField: "Upload-Offset")
+        let (body, response) = try await session.upload(for: request, from: data)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        return (http.statusCode, try? JSONDecoder().decode(UploadStatus.self, from: body))
+    }
+
+    private static let chunkTimeout: TimeInterval = 120
+
+    func upload(file: URL, name: String, mime: String, sha256: String?, resume: String? = nil,
+                progress: @escaping @Sendable (Double) -> Void,
+                whenActive: @escaping @Sendable () async -> Void) async throws -> String {
+        let size = Int64((try file.resourceValues(forKeys: [.fileSizeKey])).fileSize ?? 0)
+        let upload = try await startUpload(resume: resume, UploadCreateBody(name: name, mime: mime, size: size, sha256: sha256))
+        do {
+            try await send(file: file, upload: upload, progress: progress, whenActive: whenActive)
+            return upload.id
+        } catch let error as UploadInterrupted where !Task.isCancelled {
+            throw error
+        } catch {
+            let id = upload.id
+            Task.detached { await self.deleteUpload(id) }
+            if Task.isCancelled { throw CancellationError() }
+            throw error
+        }
+    }
+
+    private func startUpload(resume: String?, _ body: UploadCreateBody) async throws -> UploadStatus {
+        if let resume {
+            do {
+                let status = try await uploadStatus(resume)
+                if status.size == body.size { return status }
+                Task.detached { await self.deleteUpload(resume) }
+            } catch let error as APIError where error.status == 404 {
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw UploadInterrupted(uploadID: resume, underlying: error)
+            }
+        }
+        do {
+            return try await createUpload(body)
+        } catch let error as URLError {
+            if Task.isCancelled { throw CancellationError() }
+            throw UploadInterrupted(uploadID: nil, underlying: error)
+        }
+    }
+
+    private func send(file: URL, upload: UploadStatus, progress: @escaping @Sendable (Double) -> Void,
+                      whenActive: @escaping @Sendable () async -> Void) async throws {
+        var cursor = UploadCursor(size: upload.size, chunkBytes: upload.chunkBytes)
+        cursor.sync(received: upload.received)
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        progress(cursor.fraction)
+        while let range = cursor.next {
+            try Task.checkCancellation()
+            try handle.seek(toOffset: UInt64(range.lowerBound))
+            let chunk = try handle.read(upToCount: Int(range.count)) ?? Data()
+            let answer: UploadCursor.Answer
+            let failure: Error
+            do {
+                let (status, body) = try await putChunk(upload.id, offset: range.lowerBound, data: chunk)
+                answer = cursor.answer(status: status, received: body?.received, chunk: range, at: .now)
+                failure = APIError(status: status, message: "")
+            } catch let error as APIError {
+                throw error
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                cursor.failed(at: .now)
+                answer = .retry
+                failure = error
+            }
+            progress(cursor.fraction)
+            switch answer {
+            case .accepted, .resume: continue
+            case .fatal: throw failure
+            case .retry: break
+            }
+            if cursor.exhausted(at: .now) { throw UploadInterrupted(uploadID: upload.id, underlying: failure) }
+            try await Task.sleep(for: .seconds(cursor.backoff))
+            await whenActive()
+            if let status = try? await uploadStatus(upload.id) { cursor.sync(received: status.received) }
+        }
+    }
+
     /// Asks the server to load its transcription model now, because a voice note is being recorded. Errors
     /// (including 404 from an older server) are ignored.
     func warmVoice() async {

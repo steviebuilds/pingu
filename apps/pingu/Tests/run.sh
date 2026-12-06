@@ -1,5 +1,5 @@
 #!/bin/bash
-# Compiles Shared/App/MessageStore.swift and macOS/ComposerTextSync.swift with their tests and runs them. Needs only
+# Compiles Shared/App/MessageStore.swift, macOS/ComposerTextSync.swift and Shared/Networking/Uploads.swift with their tests and runs them. Needs only
 # swiftc; not part of an app target. Arguments pick MessageStore cases.
 # MESSAGE_STORE=<file> tests another copy (e.g. the old struct, which must abort); SWIFTC_FLAGS=-O builds optimised.
 set -euo pipefail
@@ -12,3 +12,6 @@ swiftc -parse-as-library ${SWIFTC_FLAGS:-} "${MESSAGE_STORE:-$here/../Shared/App
 swiftc -parse-as-library ${SWIFTC_FLAGS:-} "$here/../macOS/ComposerTextSync.swift" "$here/ComposerTextSyncTests.swift" \
     -o "$out/composer-text-sync-tests"
 "$out/composer-text-sync-tests"
+swiftc -parse-as-library ${SWIFTC_FLAGS:-} "$here/../Shared/Networking/Uploads.swift" "$here/UploadCursorTests.swift" \
+    -o "$out/upload-cursor-tests"
+"$out/upload-cursor-tests"

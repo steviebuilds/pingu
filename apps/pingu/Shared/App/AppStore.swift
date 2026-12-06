@@ -109,6 +109,9 @@ final class AppStore {
     @ObservationIgnored private var missingParents: Set<String> = []
     private(set) var archivedLoaded = false
     var draftAttachments: [String: [PendingAttachment]] = [:]
+    private(set) var uploadProgress: [String: UploadProgress] = [:]
+    @ObservationIgnored private var uploadTasks: [String: Task<[AttachmentPayload], Error>] = [:]
+    @ObservationIgnored private var videoUploads: [UUID: VideoUpload] = [:]
     /// The composer attachments of servers not on screen, by `ThreadCache.key(server)`, so switching server
     /// neither shows them in the other server's composers nor loses them. Memory only, like all attachments.
     @ObservationIgnored private var heldAttachments: [String: [String: [PendingAttachment]]] = [:]
@@ -388,6 +391,7 @@ final class AppStore {
         guard !started else { return }
         started = true
         AttachmentPreview.sweep()
+        VideoImport.sweep()
         VoiceRecorder.sweep()
         VoiceCache.sweep()
         BotAvatarCache.sweep()
@@ -1933,7 +1937,7 @@ final class AppStore {
         let threadID = pending.threadId
         if let path = UserDefaults.standard.string(forKey: "PinguDebugVoicePayloadFile") {
             let stripped = payload.map { item -> [String: Any] in
-                var entry: [String: Any] = ["name": item.name, "mime": item.mime, "dataBase64": "<\(item.dataBase64.count) base64 chars>"]
+                var entry: [String: Any] = ["name": item.name, "mime": item.mime, "dataBase64": "<\(item.dataBase64?.count ?? 0) base64 chars>"]
                 if let voice = item.voice { entry["voice"] = ["durationSec": voice.durationSec, "levels": voice.levels] }
                 return entry
             }
@@ -1965,6 +1969,7 @@ final class AppStore {
     #endif
 
     static func describe(_ error: Error) -> String {
+        if let interrupted = error as? UploadInterrupted { return describe(interrupted.underlying) }
         if let api = error as? APIError {
             if api.status == 403 { return "Not authorised. Is Tailscale signed in with an account this server allows?" }
             return api.localizedDescription
@@ -2608,9 +2613,16 @@ final class AppStore {
     func send(text: String, attachments: [PendingAttachment], to threadID: String) async -> Bool {
         // A voice note shows as a playable bubble straight away, from the recording on this device.
         let notes = attachments.filter(\.isVoice)
-        let meta = notes.isEmpty ? nil : MessageMeta(source: "steve", attachments: notes.map {
+        let local = notes.map {
             MessageAttachmentRef(name: $0.name, mime: $0.mime, voice: VoiceMeta(durationSec: $0.voice?.durationSec, levels: $0.voice?.levels), localFile: $0.localFile)
-        })
+        } + attachments.compactMap { attachment in
+            attachment.video.map {
+                MessageAttachmentRef(name: attachment.name, mime: attachment.mime,
+                                     video: VideoMeta(original: !$0.compress, durationSec: $0.durationSec, width: $0.width, height: $0.height),
+                                     localFile: $0.file)
+            }
+        }
+        let meta = local.isEmpty ? nil : MessageMeta(source: "steve", attachments: local)
         let pending = ChatMessage(id: "local_\(UUID().uuidString)", threadId: threadID, role: .user, text: text, meta: meta)
         messages[threadID, default: []].append(pending)
         markRecent(threadID)
@@ -2632,7 +2644,7 @@ final class AppStore {
         let threadID = pending.threadId
         let text = pending.text
         do {
-            let payload = await PendingAttachment.payloads(attachments)
+            let payload = try await payloads(attachments, key: pending.id, api: api)
             #if DEBUG
             if UserDefaults.standard.bool(forKey: "PinguDebugVoiceFakeSend"), !notes.isEmpty {
                 await debugFakeSend(text: text, payload: payload ?? [], notes: notes, pending: pending)
@@ -2641,6 +2653,7 @@ final class AppStore {
             #endif
             let sent = try await api.sendMessage(threadID, text: text, attachments: payload)
             adoptVoiceFiles(notes, sent: sent)
+            sentVideos(attachments)
             guard generation == apiGeneration else { return true }
             var list = messages[threadID] ?? []
             if let index = list.firstIndex(where: { $0.id == pending.id }) {
@@ -2655,13 +2668,116 @@ final class AppStore {
             return true
         } catch {
             messages[threadID]?.removeAll { $0.id == pending.id }
-            showToast("Couldn't send: \(Self.describe(error))")
+            showSendFailure("Couldn't send", error)
             return false
         }
     }
 
+    private func payloads(_ attachments: [PendingAttachment], key: String, api: APIClient) async throws -> [AttachmentPayload]? {
+        guard attachments.contains(where: \.isVideo) else { return await PendingAttachment.payloads(attachments) }
+        uploadProgress[key] = UploadProgress()
+        let report: @MainActor @Sendable (UploadProgress) -> Void = { [weak self] progress in
+            guard let self, uploadTasks[key] != nil else { return }
+            uploadProgress[key] = progress
+        }
+        let keep: @MainActor @Sendable (UUID, VideoUpload?) -> Void = { [weak self] id, upload in
+            self?.videoUploads[id] = upload
+        }
+        let saved = videoUploads.filter { id, _ in attachments.contains { $0.id == id } }
+        let task = Task { @MainActor in
+            do {
+                return try await UploadKeepAlive.run { try await Self.upload(attachments, saved: saved, api: api, report: report, keep: keep) }
+            } catch {
+                if Task.isCancelled { throw CancellationError() }
+                throw error
+            }
+        }
+        uploadTasks[key] = task
+        defer {
+            uploadTasks[key] = nil
+            uploadProgress[key] = nil
+        }
+        return try await task.value
+    }
+
+    nonisolated private static func upload(_ attachments: [PendingAttachment], saved: [UUID: VideoUpload], api: APIClient,
+                                           report: @escaping @MainActor @Sendable (UploadProgress) -> Void,
+                                           keep: @escaping @MainActor @Sendable (UUID, VideoUpload?) -> Void) async throws -> [AttachmentPayload] {
+        var out: [AttachmentPayload] = []
+        let share = 1 / Double(max(1, attachments.filter(\.isVideo).count))
+        var base = 0.0
+        for attachment in attachments {
+            try Task.checkCancellation()
+            guard let video = attachment.video else {
+                out.append(contentsOf: await PendingAttachment.payloads([attachment]) ?? [])
+                continue
+            }
+            let start = base
+            let reuse = saved[attachment.id].flatMap { $0.reusable(for: video) ? $0 : nil }
+            let prepared: PreparedVideo
+            if let reuse {
+                prepared = reuse.prepared
+            } else {
+                prepared = try await VideoImport.prepare(video, name: attachment.name, mime: attachment.mime) { fraction in
+                    Task { @MainActor in report(UploadProgress(compressing: true, fraction: start + fraction * share)) }
+                }
+            }
+            do {
+                let id = try await api.upload(file: prepared.file, name: prepared.name, mime: prepared.mime, sha256: prepared.sha256,
+                                              resume: reuse?.uploadID,
+                                              progress: { fraction in
+                                                  Task { @MainActor in report(UploadProgress(fraction: start + fraction * share)) }
+                                              },
+                                              whenActive: { await UploadKeepAlive.whenActive() })
+                VideoLog.note("video.uploaded", ["id": id, "bytes": "\(prepared.size)", "sha256": prepared.sha256,
+                                                 "original": "\(prepared.video.original)", "mime": prepared.mime,
+                                                 "resumed": "\(reuse?.uploadID != nil)"])
+                await keep(attachment.id, VideoUpload(prepared: prepared, compress: video.compress, uploadID: id))
+                out.append(AttachmentPayload(uploadID: id, name: prepared.name, mime: prepared.mime, video: prepared.video))
+            } catch {
+                await keep(attachment.id, VideoUpload(prepared: prepared, compress: video.compress, uploadID: (error as? UploadInterrupted)?.uploadID))
+                throw error
+            }
+            base += share
+        }
+        return out
+    }
+
+    func cancelUpload(_ key: String) {
+        uploadTasks[key]?.cancel()
+    }
+
+    func setCompress(_ on: Bool, attachment id: UUID, in key: String) {
+        guard let index = draftAttachments[key]?.firstIndex(where: { $0.id == id }),
+              let video = draftAttachments[key]?[index].video, video.compress != on else { return }
+        draftAttachments[key]?[index].video?.compress = on
+        discardUpload(id, original: video.file)
+    }
+
+    private func showSendFailure(_ prefix: String, _ error: Error) {
+        guard !(error is CancellationError) else { return }
+        showToast(error is VideoCompressFailed ? Self.describe(error) : "\(prefix): \(Self.describe(error))")
+    }
+
+    private func sentVideos(_ attachments: [PendingAttachment]) {
+        for attachment in attachments {
+            guard let video = attachment.video else { continue }
+            videoUploads[attachment.id] = nil
+            VideoImport.remove(video)
+        }
+    }
+
+    private func discardUpload(_ id: UUID, original: URL) {
+        guard let upload = videoUploads.removeValue(forKey: id) else { return }
+        if upload.prepared.file != original { try? FileManager.default.removeItem(at: upload.prepared.file) }
+        if let uploadID = upload.uploadID {
+            let api = self.api
+            Task.detached { await api.deleteUpload(uploadID) }
+        }
+    }
+
     @discardableResult
-    func createThread(bot botID: String, text: String, model: String?, effort: String?, fast: Bool? = nil, attachments: [PendingAttachment], select: Bool = true) async -> ChatThread? {
+    func createThread(bot botID: String, text: String, model: String?, effort: String?, fast: Bool? = nil, attachments: [PendingAttachment], select: Bool = true, uploadKey: String? = nil) async -> ChatThread? {
         do {
             let body = CreateThreadBody(
                 bot: botID,
@@ -2670,10 +2786,11 @@ final class AppStore {
                 model: model,
                 effort: effort,
                 fast: fast,
-                attachments: await PendingAttachment.payloads(attachments)
+                attachments: try await payloads(attachments, key: uploadKey ?? "new \(botID)", api: api)
             )
             let thread = try await api.createThread(body)
             for note in attachments { if let file = note.localFile { try? FileManager.default.removeItem(at: file) } }
+            sentVideos(attachments)
             // An event may already have brought this thread, with newer state.
             if threads[thread.id] == nil { applyThread(thread) }
             if messages[thread.id] == nil { messages[thread.id] = [] }
@@ -2685,7 +2802,7 @@ final class AppStore {
             Task { await loadThread(thread.id) }
             return thread
         } catch {
-            showToast("Couldn't start thread: \(Self.describe(error))")
+            showSendFailure("Couldn't start thread", error)
             return nil
         }
     }
@@ -2789,9 +2906,19 @@ final class AppStore {
     private static func fitting(_ batch: AttachmentBatch, after existing: [PendingAttachment]) -> ([PendingAttachment], String?) {
         var tooLarge = batch.tooLarge
         var overTotal: [String] = []
-        var total = existing.reduce(0) { $0 + $1.data.count }
+        var videosTooLarge = batch.videosTooLarge
+        var total = existing.filter { !$0.isVideo }.reduce(0) { $0 + $1.data.count }
         var accepted: [PendingAttachment] = []
         for attachment in batch.attachments {
+            if let video = attachment.video {
+                if video.size > VideoImport.maxBytes {
+                    videosTooLarge.append(attachment.name)
+                    VideoImport.remove(video)
+                } else {
+                    accepted.append(attachment)
+                }
+                continue
+            }
             let size = attachment.data.count
             if size > AttachmentLoader.maxBytes {
                 tooLarge.append(attachment.name)
@@ -2805,6 +2932,7 @@ final class AppStore {
         var notes: [String] = []
         if !tooLarge.isEmpty { notes.append("Files over 25 MB can't be attached. Left out: \(Self.nameList(tooLarge)).") }
         if !overTotal.isEmpty { notes.append("One message can carry 28 MB of attachments. Left out: \(Self.nameList(overTotal)).") }
+        if !videosTooLarge.isEmpty { notes.append("Videos over 4 GB can't be attached. Left out: \(Self.nameList(videosTooLarge)).") }
         return (accepted, notes.isEmpty ? nil : notes.joined(separator: " "))
     }
 
@@ -2813,6 +2941,10 @@ final class AppStore {
     }
 
     func removeAttachment(_ id: UUID, from key: String) {
+        if let video = draftAttachments[key]?.first(where: { $0.id == id })?.video {
+            discardUpload(id, original: video.file)
+            VideoImport.remove(video)
+        }
         draftAttachments[key]?.removeAll { $0.id == id }
     }
 

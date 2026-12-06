@@ -307,7 +307,7 @@ final class PastingTextView: NSTextView {
             let handler = onPasteAttachments
             Task {
                 let batch = await PasteboardAttachments.load(source)
-                if batch.attachments.isEmpty && batch.tooLarge.isEmpty {
+                if batch.isEmpty {
                     // Nothing could be attached (an unreadable file, a folder, an image that
                     // wouldn't convert), so paste whatever text is there instead.
                     pasteAsPlainText(nil)
@@ -415,7 +415,7 @@ final class PastingTextView: NSTextView {
     }
 
     private static func deliver(_ batch: AttachmentBatch, to handler: ((AttachmentBatch) -> Void)?) {
-        guard !batch.attachments.isEmpty || !batch.tooLarge.isEmpty else { return }
+        guard !batch.isEmpty else { return }
         handler?(batch)
     }
 }

@@ -896,7 +896,7 @@ enum DebugHooks {
                 "pinguActive": NSApp.isActive,
                 "selection": String(describing: store.selection),
                 "drafts": store.drafts,
-                "attachments": store.draftAttachments.mapValues { $0.map { "\($0.name) \($0.data.count)" } },
+                "attachments": store.draftAttachments.mapValues { $0.map { "\($0.name) \($0.size)" } },
                 "landing": store.landingIDs.count,
                 "mainWindowFrame": mainWindow.map { NSStringFromRect($0.frame) } ?? "none",
                 "screenRecording": CapturePermissions.screenRecording,
@@ -1376,6 +1376,57 @@ enum DebugHooks {
             }
         }
         on("quit") { _ in NSApp.terminate(nil) }
+        on("videocompress") { value in
+            for (key, list) in store.draftAttachments {
+                for attachment in list where attachment.isVideo { store.setCompress(value != "off", attachment: attachment.id, in: key) }
+            }
+        }
+        on("attachvideo") { path in
+            NotificationCenter.default.post(name: .pinguDebugAttachVideo, object: path)
+        }
+        on("videoplay") { argument in
+            if argument == "close" {
+                VideoPresenter.openWindows.forEach { $0.close() }
+                return
+            }
+            guard case .thread(let id)? = store.selection else { return }
+            let refs = store.messageList(id).items.flatMap { message in
+                (message.meta?.attachments ?? []).filter { $0.video != nil }.map { (message, $0) }
+            }
+            guard let (message, ref) = refs.last, let url = store.attachmentURL(ref, threadID: message.threadId) else { return }
+            VideoPresenter.play(url, title: ref.name)
+        }
+        on("videostate") { path in
+            let drafts = store.draftAttachments.mapValues { list in
+                list.map { attachment -> [String: Any] in
+                    var entry: [String: Any] = ["name": attachment.name, "bytes": attachment.size]
+                    if let video = attachment.video {
+                        entry["compress"] = video.compress
+                        entry["durationSec"] = video.durationSec
+                        entry["width"] = video.width
+                        entry["height"] = video.height
+                        entry["poster"] = video.poster?.count ?? 0
+                    }
+                    return entry
+                }
+            }
+            var sent: [[String: Any]] = []
+            if case .thread(let id)? = store.selection {
+                for message in store.messageList(id).items {
+                    for ref in message.meta?.attachments ?? [] where ref.video != nil {
+                        sent.append(["message": message.id, "name": ref.name, "url": ref.url ?? "", "size": ref.size ?? 0,
+                                     "sha256": ref.sha256 ?? "", "posterUrl": ref.video?.posterUrl ?? "",
+                                     "durationSec": ref.video?.durationSec ?? 0, "original": ref.video?.original ?? false])
+                    }
+                }
+            }
+            let info: [String: Any] = ["drafts": drafts, "uploads": store.uploadProgress.mapValues { $0.fraction },
+                                       "sent": sent, "videoWindows": VideoPresenter.openWindows.count,
+                                       "selection": String(describing: store.selection), "toast": store.toast ?? ""]
+            if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
+        }
         on("composersweep") { json in
             // Puts text in the composer, steps the window through a range of widths and samples the
             // composer every frame at each one, counting scroller and height flips (layout loops).
@@ -1814,7 +1865,7 @@ enum DebugHooks {
                     "text": textView.string,
                     "registeredDraggedTypes": textView.registeredDraggedTypes.map(\.rawValue),
                     "sourceStillExists": FileManager.default.fileExists(atPath: sim.path),
-                    "attachments": store.draftAttachments.mapValues { $0.map { "\($0.name) \($0.data.count)" } },
+                    "attachments": store.draftAttachments.mapValues { $0.map { "\($0.name) \($0.size)" } },
                     "dropFolderLeftovers": leftovers,
                 ])
                 pasteboard.releaseGlobally()

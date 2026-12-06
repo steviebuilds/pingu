@@ -114,7 +114,7 @@ final class ComposerPasteDelegate: NSObject, UITextPasteDelegate {
             #if DEBUG
             DebugLog.note("paste.attach", ["attachments": batch.attachments.map(\.name), "tooLarge": batch.tooLarge])
             #endif
-            if !batch.attachments.isEmpty || !batch.tooLarge.isEmpty { add?(batch) }
+            if !batch.isEmpty { add?(batch) }
             item.setNoResult()
         }
     }
