@@ -114,6 +114,7 @@ test('/api/health lists the thread ids of runs in memory, ids only', async () =>
   const s = await startServer();
   try {
     assert.deepEqual((await s.api('GET', '/api/health')).body.activeRuns, []);
+    assert.equal(typeof (await s.api('GET', '/api/health')).body.runCaps.maxRunsPerBot, 'number');
     const { body } = await s.api('POST', '/api/threads', { bot: 'acme-lead', text: 'SLEEP:30000', title: 'held' });
     const health = async () => (await s.api('GET', '/api/health')).body.activeRuns;
     const until = Date.now() + 10_000;

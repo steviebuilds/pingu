@@ -74,7 +74,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/api/health` | no auth needed | `{ ok, version, hostName, via, user, authorized, paused, draining, activeRuns }` (see notes; `draining` is `paused !== null`; `activeRuns` is the thread ids of runs the server holds in memory, only for an allowed caller) |
+| GET | `/api/health` | no auth needed | `{ ok, version, hostName, via, user, authorized, paused, draining, activeRuns, runCaps }` (see notes; `draining` is `paused !== null`; `activeRuns` is the thread ids of runs the server holds in memory and `runCaps` the effective `{ maxRuns, maxRunsPerBot }`, both only for an allowed caller) |
 | GET | `/api/bots` | | `Bot[]` |
 | PATCH | `/api/bots/:id` | `{ name?, emoji?, avatar? }`, at least one (see Bot profile) | `Bot` |
 | GET | `/api/bots/:id/avatar` | optional `?v=<avatarVersion>` | the image bytes (see Bot profile) |

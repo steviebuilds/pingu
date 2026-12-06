@@ -7,7 +7,7 @@ import { hostname } from 'node:os';
 import { pipeline } from 'node:stream';
 import { basename, dirname, join } from 'node:path';
 import { BotError, createBotEditor, normalizeEmoji } from './bots.mjs';
-import { EFFORTS, MODELS, VERSION, identity } from './config.mjs';
+import { EFFORTS, MODELS, VERSION, identity, runCaps } from './config.mjs';
 import { LoginAlerts, LoginError } from './login-alerts.mjs';
 import { Notifier } from './push.mjs';
 import { listRoutines, routineEntry, routineTitle } from './routines.mjs';
@@ -1089,7 +1089,7 @@ export function createPingu(config) {
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return send(200, { ok: true, version: VERSION, hostName: config.hostName ?? hostname(), via: auth.via, user: auth.user ?? null, authorized: auth.ok, paused: runner.paused(), draining: runner.paused() !== null, ...(auth.ok ? { activeRuns: [...runner.active.keys()] } : {}) });
+        return send(200, { ok: true, version: VERSION, hostName: config.hostName ?? hostname(), via: auth.via, user: auth.user ?? null, authorized: auth.ok, paused: runner.paused(), draining: runner.paused() !== null, ...(auth.ok ? { activeRuns: [...runner.active.keys()], runCaps: runCaps(config) } : {}) });
       }
       if (!auth.ok) throw new HttpError(403, auth.via === 'tailscale' ? 'this Tailscale login is not allowed' : 'forbidden');
       if (req.method === 'GET' && url.pathname === '/api/events') return openStream(req, res);

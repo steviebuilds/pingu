@@ -21,7 +21,7 @@ process.on('exit', () => releaseLock());
 const pingu = createPingu(config);
 pingu.runner.recover();
 const port = await pingu.listen();
-console.log(`pingu: server ${VERSION} on http://${config.host}:${port} (max ${runCaps(config).maxRuns} runs, ${config.allowedLogins.length} allowed login(s))`);
+console.log(`pingu: server ${VERSION} on http://${config.host}:${port} (max ${runCaps(config).maxRuns} runs, ${runCaps(config).maxRunsPerBot} per bot, ${config.allowedLogins.length} allowed login(s))`);
 
 process.on('SIGHUP', () => pingu.runner.kick());
 
