@@ -51,7 +51,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
   "routine": null,           // server 1.30.0: a key of schedules.json when a routine started this thread, else null (see Routine threads)
   "promoted": false,         // server 1.30.0: false when routine is null; with a routine, false = In Routines (only under Routines), true = in its bot's list as any thread
   "promotedAt": null,        // server 1.30.0: ISO time of the promotion (the creation time for a thread promoted at creation), else null
-  "artifactId": null,        // server 2.1.0: the artifact whose side chat this thread is, else null (see Artifacts)
+  "artifactId": null,        // server 2.2.0: the artifact whose side chat this thread is, else null (see Artifacts)
   "lastAlertAt": null,       // server 1.26.1: ISO time of the last push sent for an alarm thread (any alarm push, including a quiet repeat whose reply asked for the owner), else null; not set by a badge-only (quiet) push, such as the one sent while the owner is in a thread, and alarm threads never get one; the customer alarm script reads it to restart its 4-hour clock
   "createdAt": "ISO", "updatedAt": "ISO" }
 
@@ -115,7 +115,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 | POST | `/api/resume` | localhost only, no body | `{ pausedUntil: null }` |
 | POST | `/api/runs` | localhost only: `{ bot, text, title?, source, model?, effort?, fast?, threadId?, parentThreadId?, wait?, readOnly?, ephemeral?, quiet?, steveWaiting?, routine? }` (`steveWaiting`, server 1.36.0, `bot:<id>` sources only, 400 otherwise: the message relays the owner's ask, see Batched reports and Queue order; `routine`, server 1.30.0: see Routine threads; `readOnly`, `ephemeral`: see Read-only and ephemeral runs; `quiet`, server 1.24.0: see Alarm threads in the reply rules) | `{ threadId, messageId }`; with `wait: true`, `{ threadId, messageId, ok, reply, reportText?, deleted? }` when the run ends (`reportText`: see Child threads, only on a child run that settled earlier held turns together with its last one) |
 | POST | `/api/threads/:id/notes` | localhost only: `{ text, alert?, resolve?, title? }` (server 1.23.0; `bin/pingu-note`): see Notes | the `Thread`; 403 if not local, 404 unknown thread, 400 for a bad body or `alert` with `resolve` |
-| GET | `/api/artifacts` | `?archived=false` (default; `true`, or `all`) | `Artifact[]`, newest `updatedAt` first (server 2.1.0: see Artifacts) |
+| GET | `/api/artifacts` | `?archived=false` (default; `true`, or `all`) | `Artifact[]`, newest `updatedAt` first (server 2.2.0: see Artifacts) |
 | GET | `/api/artifacts/:id` | | `{ artifact, content }` |
 | GET | `/api/artifacts/:id/versions` | `?limit=50` (1 to 200) | `{ versions: [{ version, sha, updatedBy, createdAt, size }] }`, newest first |
 | GET | `/api/artifacts/:id/versions/:n` | | `{ version, content, updatedBy, createdAt }`; 404 for a version that was never made or has been pruned |
@@ -1105,7 +1105,7 @@ For a "reader" that looks at untrusted text (Drive docs, web pages, emails) and 
 - Every watchdog action is appended as one JSON line to `<stateDir>/pingu/watchdog.jsonl`:
   `{at, threadId, bot, kind: silent|wait-loop|timeout|exit|error|limit-text, action: continued|gave-up|rotated, minutes, lastActivity, runStallContinues}`.
 
-## Artifacts (server 2.1.0)
+## Artifacts (server 2.2.0)
 
 An artifact is a versioned Markdown document the owner and the bots edit together. The content lives in a plain `.md`
 file in the data dir (the canonical copy, so bots can open it with their file tools and git tracks it); the server keeps
