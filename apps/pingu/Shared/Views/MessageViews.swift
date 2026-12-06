@@ -711,15 +711,55 @@ private enum TypingDotsFade {
 
 struct TypingIndicator: View {
     let queued: Bool
+    var helpers: ThreadHelpers? = nil
 
     var body: some View {
-        HStack(spacing: 10) {
-            TypingDots()
-            Text(queued ? "Queued, waiting for a free slot" : "Thinking…")
-                .font(.callout)
-                .foregroundStyle(.secondary)
+        if let helpers {
+            VStack(alignment: .leading, spacing: 4) {
+                HStack(alignment: .firstTextBaseline, spacing: 10) {
+                    Text(verbatim: " ")
+                        .hidden()
+                        .frame(width: 26)
+                        .overlay { TypingDots() }
+                    Text(verbatim: helpers.waiting ? "Waiting on \(helpers.summary)" : queued ? "Queued, waiting for a free slot" : "Thinking…")
+                        .lineLimit(HelperStatusLine.lineLimit)
+                        .truncationMode(.tail)
+                }
+                if !helpers.waiting {
+                    HelperStatusLine(helpers: helpers)
+                        .padding(.leading, 36)
+                }
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .padding(.vertical, 4)
+        } else {
+            HStack(spacing: 10) {
+                TypingDots()
+                Text(queued ? "Queued, waiting for a free slot" : "Thinking…")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
         }
-        .padding(.vertical, 4)
+    }
+}
+
+struct HelperStatusLine: View {
+    let helpers: ThreadHelpers
+
+    #if os(macOS)
+    static let lineLimit = 1
+    #else
+    static let lineLimit = 2
+    #endif
+
+    var body: some View {
+        Text(verbatim: helpers.summary)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(Self.lineLimit)
+            .truncationMode(.tail)
     }
 }
 

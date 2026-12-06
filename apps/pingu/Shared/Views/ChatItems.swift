@@ -70,6 +70,11 @@ enum ChatItemBuilder {
         default: return true
         }
     }
+
+    static func shownHelpers(_ thread: ChatThread?) -> ThreadHelpers? {
+        guard let thread, thread.status == .running, let helpers = thread.helpers, !helpers.items.isEmpty else { return nil }
+        return helpers
+    }
 }
 
 struct ChatItemView: View {

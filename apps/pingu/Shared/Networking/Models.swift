@@ -77,6 +77,7 @@ struct ChatThread: Codable, Identifiable, Hashable {
     var routine: String?
     var promoted: Bool
     var promotedAt: Date?
+    var helpers: ThreadHelpers?
     var createdAt: Date
     var updatedAt: Date
 
@@ -101,6 +102,7 @@ struct ChatThread: Codable, Identifiable, Hashable {
         routine = try? c.decodeIfPresent(String.self, forKey: .routine)
         promoted = (try? c.decodeIfPresent(Bool.self, forKey: .promoted)) ?? false
         promotedAt = try? c.decodeIfPresent(Date.self, forKey: .promotedAt)
+        helpers = try? c.decodeIfPresent(ThreadHelpers.self, forKey: .helpers)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? createdAt
     }
@@ -112,6 +114,37 @@ struct ChatThread: Codable, Identifiable, Hashable {
     /// In its bot's list: open and not kept in Routines.
     var isListed: Bool { !archived && !isInRoutines }
     var displayTitle: String { title.isEmpty ? "New thread" : title }
+}
+
+struct ThreadHelpers: Codable, Hashable {
+    var waiting: Bool
+    var items: [ThreadHelper]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        waiting = (try? c.decodeIfPresent(Bool.self, forKey: .waiting)) ?? false
+        items = ((try? c.decodeIfPresent([Lossy<ThreadHelper>].self, forKey: .items)) ?? []).compactMap(\.value)
+    }
+
+    var summary: String {
+        let count = items.count == 1 ? "1 helper" : "\(items.count) helpers"
+        return "\(count): " + items.map { "\($0.description) \($0.state)" }.joined(separator: ", ")
+    }
+}
+
+struct ThreadHelper: Codable, Hashable {
+    var description: String
+    var state: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let text = ((try? c.decodeIfPresent(String.self, forKey: .description)) ?? "")
+            .split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        description = text.isEmpty ? "helper" : text
+        let state = (try? c.decodeIfPresent(String.self, forKey: .state)) ?? ""
+        self.state = state.isEmpty ? "running" : state
+    }
 }
 
 /// Decodes to nil instead of throwing, so one bad entry doesn't fail a whole list.

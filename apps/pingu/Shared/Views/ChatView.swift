@@ -30,6 +30,7 @@ private struct ScrollTrigger: Equatable {
     var count: Int
     var lastLength: Int
     var typing: Bool
+    var helpers: ThreadHelpers?
 }
 
 struct ChatView: View {
@@ -57,7 +58,8 @@ struct ChatView: View {
         #if DEBUG && os(macOS)
         let _ = ChatProbe.shared.bodyCount += 1
         #endif
-        let streamingID = ChatItemBuilder.streamingMessageID(messages, active: active)
+        let helpers = ChatItemBuilder.shownHelpers(thread)
+        let streamingID = helpers?.waiting == true ? nil : ChatItemBuilder.streamingMessageID(messages, active: active)
         let showTyping = ChatItemBuilder.showsTyping(messages, active: active)
         let botID = thread?.bot ?? ""
         let questionOwners = QuestionOwners.build(messages)
@@ -84,8 +86,13 @@ struct ChatView: View {
                         .modifier(ChatProbeRow(id: item.id))
                         #endif
                 }
-                if showTyping {
-                    TypingIndicator(queued: thread?.status == .queued)
+                if let helpers, helpers.waiting {
+                    TypingIndicator(queued: false, helpers: helpers)
+                } else if showTyping {
+                    TypingIndicator(queued: thread?.status == .queued, helpers: helpers)
+                } else if let helpers {
+                    HelperStatusLine(helpers: helpers)
+                        .padding(.vertical, 4)
                 }
                 // The end of the chat, which goToBottom() scrolls to. On iPhone it leaves room for the
                 // fade above the composer, so the latest message ends above it.
@@ -204,7 +211,7 @@ struct ChatView: View {
         .onChange(of: pinnedToBottom) { _, pinned in ChatProbe.shared.log("pinned \(pinned)") }
         .onReceive(NotificationCenter.default.publisher(for: .pinguDebugJumpLatest)) { _ in jumpToBottom() }
         #endif
-        .onChange(of: ScrollTrigger(count: messages.count, lastLength: messages.last?.text.count ?? 0, typing: showTyping)) {
+        .onChange(of: ScrollTrigger(count: messages.count, lastLength: messages.last?.text.count ?? 0, typing: showTyping, helpers: helpers)) {
             if pinnedToBottom, scrollState.idle { goToBottom() }
         }
         .overlay(alignment: .bottom) {
