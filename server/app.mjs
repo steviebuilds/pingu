@@ -6,6 +6,7 @@ import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { pipeline } from 'node:stream';
 import { basename, dirname, join } from 'node:path';
+import { ArtifactError, Artifacts, validBy } from './artifacts.mjs';
 import { BotError, createBotEditor, normalizeEmoji } from './bots.mjs';
 import { EFFORTS, MODELS, VERSION, identity, runCaps } from './config.mjs';
 import { LoginAlerts, LoginError } from './login-alerts.mjs';
@@ -125,10 +126,12 @@ export function createPingu(config) {
   const notifier = new Notifier({ config, store, bus, loadBots: bots });
   const titler = new Titler({ config, store, bus, loadBots: bots, memAvailableMb });
   const voice = new Voice({ config, store, bus, runner });
+  const artifacts = new Artifacts({ config, store, bus, loadBots: bots });
+  runner.artifacts = artifacts;
   bus.on('thread.deleted', ({ id }) => titler.cancel(id));
   const clients = new Set();
 
-  for (const type of ['thread.updated', 'thread.deleted', 'message.created', 'message.delta', 'message.completed', 'message.updated', 'message.deleted', 'bot.updated', 'server.status', 'accounts.logins']) {
+  for (const type of ['thread.updated', 'thread.deleted', 'message.created', 'message.delta', 'message.completed', 'message.updated', 'message.deleted', 'bot.updated', 'artifact.updated', 'artifact.deleted', 'server.status', 'accounts.logins']) {
     bus.on(type, (data) => {
       const frame = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
       for (const res of clients) res.write(frame);
@@ -505,7 +508,7 @@ export function createPingu(config) {
     if (value !== undefined && typeof value !== 'boolean') throw new HttpError(400, `${name} must be true or false`);
   };
 
-  const createThread = ({ bot: botId, text, title, model, effort, fast, source, parentThreadId, attachments, readOnly, ephemeral, routine }) => {
+  const createThread = ({ bot: botId, text, title, model, effort, fast, source, parentThreadId, attachments, readOnly, ephemeral, routine }, { artifactId = null } = {}) => {
     const bot = bots()[botId];
     if (!bot) throw new HttpError(400, `unknown bot ${botId}`);
     if (typeof text !== 'string') throw new HttpError(400, 'text is required');
@@ -533,6 +536,7 @@ export function createPingu(config) {
       steveWaiting: parentThreadId ? runner.servesOwner(parentThreadId) : false,
       readOnly: readOnly === true,
       ephemeral: ephemeral === true,
+      artifactId,
     });
     bus.emit('thread.updated', publicThread(thread));
     return thread;
@@ -568,6 +572,20 @@ export function createPingu(config) {
       if (error instanceof LoginError) throw new HttpError(error.status, error.message);
       throw error;
     }
+  };
+
+  const artifactCall = (fn) => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof ArtifactError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
+  const artifactBy = (body, auth) => {
+    if (body.by === undefined || auth.via !== 'local') return OWNER_SOURCE;
+    if (!validBy(body.by)) throw new HttpError(400, 'by must be steve or bot:<bot-id>');
+    return body.by;
   };
 
   const routes = [
@@ -673,6 +691,78 @@ export function createPingu(config) {
     ['GET', /^\/api\/inbox$/, () => store.listThreads({ inbox: true, limit: 500 }).map(publicThread)],
     ['GET', /^\/api\/watch$/, () => watchSummary({ store, bots: bots(), leadBot: config.leadBot, tz: config.tz })],
     ['GET', /^\/api\/questions$/, () => questionsList({ store, bots: bots(), tz: config.tz })],
+    [
+      'GET',
+      /^\/api\/artifacts$/,
+      ({ query }) => {
+        const archived = query.get('archived') ?? 'false';
+        if (!['false', 'true', 'all'].includes(archived)) throw new HttpError(400, 'archived must be false, true or all');
+        return artifactCall(() => artifacts.list({ archived: archived === 'all' ? 'all' : archived === 'true' }));
+      },
+    ],
+    [
+      'POST',
+      /^\/api\/artifacts$/,
+      ({ body, auth }) => artifactCall(() => [201, artifacts.create({ ...body, by: artifactBy(body, auth) })]),
+    ],
+    ['GET', /^\/api\/artifacts\/([^/]+)$/, ({ params }) => artifactCall(() => artifacts.get(params[0]))],
+    [
+      'GET',
+      /^\/api\/artifacts\/([^/]+)\/versions$/,
+      ({ params, query }) => {
+        const limit = query.get('limit') ?? '50';
+        if (!/^\d+$/.test(limit) || +limit < 1 || +limit > 200) throw new HttpError(400, 'limit must be an integer from 1 to 200');
+        return artifactCall(() => artifacts.versions(params[0], +limit));
+      },
+    ],
+    [
+      'GET',
+      /^\/api\/artifacts\/([^/]+)\/versions\/(\d+)$/,
+      ({ params }) => artifactCall(() => artifacts.version(params[0], +params[1])),
+    ],
+    [
+      'PUT',
+      /^\/api\/artifacts\/([^/]+)$/,
+      ({ params, body, auth }) =>
+        artifactCall(() => {
+          const { conflict, ...result } = artifacts.write(params[0], { content: body.content, baseVersion: body.baseVersion, by: artifactBy(body, auth) });
+          return conflict ? [409, { error: 'conflict', ...result }] : result;
+        }),
+    ],
+    ['PATCH', /^\/api\/artifacts\/([^/]+)$/, ({ params, body }) => artifactCall(() => artifacts.patch(params[0], body))],
+    [
+      'DELETE',
+      /^\/api\/artifacts\/([^/]+)$/,
+      ({ params }) =>
+        artifactCall(() => {
+          artifacts.remove(params[0]);
+          return [204, null];
+        }),
+    ],
+    [
+      'POST',
+      /^\/api\/artifacts\/([^/]+)\/chat$/,
+      ({ params, body }) =>
+        artifactCall(() => {
+          const { artifact } = artifacts.get(params[0]);
+          let thread = artifact.chatThreadId ? store.getThread(artifact.chatThreadId) : undefined;
+          let message;
+          if (thread) {
+            message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
+          } else {
+            thread = createThread({ bot: artifact.bot, text: body.text, title: artifact.title, attachments: body.attachments, source: OWNER_SOURCE }, { artifactId: artifact.id });
+            try {
+              message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
+            } catch (error) {
+              runner.removeThread(thread.id);
+              throw error;
+            }
+            artifacts.setChatThread(artifact.id, thread.id);
+          }
+          runner.enqueue(thread.id);
+          return [201, { thread: publicThread(store.getThread(thread.id)), message }];
+        }),
+    ],
     [
       'POST',
       /^\/api\/threads$/,
@@ -1097,7 +1187,7 @@ export function createPingu(config) {
         const match = url.pathname.match(pattern);
         if (!match) continue;
         if (req.method !== method) continue;
-        const body = ['POST', 'PATCH'].includes(method) ? await readBody(req) : {};
+        const body = ['POST', 'PATCH', 'PUT'].includes(method) ? await readBody(req) : {};
         const out = await handler({ params: match.slice(1), query: url.searchParams, body, auth, req });
         if (out instanceof Raw) {
           res.writeHead(out.status, out.headers);
@@ -1151,6 +1241,7 @@ export function createPingu(config) {
   }
 
   armSnooze();
+  artifacts.start();
 
   return {
     server,
@@ -1160,6 +1251,7 @@ export function createPingu(config) {
     voice,
     uploads,
     sweepUploads,
+    artifacts,
     bus,
     notifier,
     listen(port = config.port, host = config.host) {
@@ -1175,6 +1267,7 @@ export function createPingu(config) {
       loginAlerts.shutdown();
       voice.close();
       notifier.close();
+      artifacts.close();
       for (const res of clients) res.end();
       clients.clear();
       server.closeAllConnections?.();

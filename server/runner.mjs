@@ -305,6 +305,21 @@ export class Runner {
     return { owner: this.ownerName(), host: this.config.hostName ?? osHostname(), dataDir: this.config.dataDir };
   }
 
+  promptOptions(threadId) {
+    return { ...this.names(), artifact: this.artifactBlock(threadId) };
+  }
+
+  artifactBlock(threadId) {
+    try {
+      const id = this.store.getThread(threadId)?.artifactId;
+      const snapshot = id ? this.artifacts?.snapshot(id) : null;
+      return snapshot ? artifactBlock(snapshot, this.ownerName()) : '';
+    } catch (error) {
+      console.error(`pingu: artifact block for ${threadId} skipped: ${error.message}`);
+      return '';
+    }
+  }
+
   emitThread(id) {
     const thread = this.store.getThread(id);
     if (thread) this.bus.emit('thread.updated', publicThread(thread));
@@ -418,7 +433,7 @@ export class Runner {
       if (sourceClass(message) !== session.sourceClass) return;
       const uuid = randomUUID();
       const reactions = this.reactionNote(threadId);
-      if (!run.handle.write(buildPrompt(message, [], reactions?.text, this.names()), uuid)) {
+      if (!run.handle.write(buildPrompt(message, [], reactions?.text, this.promptOptions(threadId)), uuid)) {
         session.accepting = false;
         return;
       }
@@ -789,7 +804,7 @@ export class Runner {
         cwd,
         env,
         oauthToken: tokenFor(account, this.config)?.token, // a setup-token seat (see claude.mjs)
-        prompt: buildPrompt(batch[0], heldNow, reactionsNow?.text, this.names()),
+        prompt: buildPrompt(batch[0], heldNow, reactionsNow?.text, this.promptOptions(threadId)),
         uuid: session?.queue[0].uuid,
         live,
         timeoutMs: Math.max(1000, deadline - Date.now()),
@@ -804,7 +819,7 @@ export class Runner {
         },
       });
       if (reactionsNow) this.markNoteDelivered(threadId, reactionsNow);
-      for (const entry of session?.queue.slice(1) ?? []) run.handle.write(buildPrompt(entry.message, [], '', this.names()), entry.uuid);
+      for (const entry of session?.queue.slice(1) ?? []) run.handle.write(buildPrompt(entry.message, [], '', this.promptOptions(threadId)), entry.uuid);
       if (session) this.deliverLive(threadId); // anything that queued up before this process was ready goes in now
       if (run.stopped) run.handle.kill();
       const res = await run.handle.done;
@@ -1814,8 +1829,25 @@ const WINDOW_TEXT_READ_BYTES = 32 * 1024; // enough for the limit in any text, w
 const isWindowText = (f) => !f.voice && WINDOW_TEXT_NAME.test(f.name ?? '') && /^text\//i.test(f.mime ?? '');
 
 // Every opening or closing tag of the fence (any case, spaces allowed) loses its "<", so the text can't close or reopen the block.
-export function neutralizeFence(text) {
-  return text.replace(new RegExp(`<(?=\\s*/?\\s*${WINDOW_TEXT_TAG})`, 'gi'), '&lt;');
+export function neutralizeTag(text, tag) {
+  return text.replace(new RegExp(`<(?=\\s*/?\\s*${tag})`, 'gi'), '&lt;');
+}
+
+export const neutralizeFence = (text) => neutralizeTag(text, WINDOW_TEXT_TAG);
+
+const ARTIFACT_LIMIT = 60_000;
+
+export function artifactBlock({ row, content, abs }, owner = DEFAULT_OWNER_NAME) {
+  const safe = neutralizeTag(content, 'artifact');
+  const cut = safe.length > ARTIFACT_LIMIT;
+  const title = neutralizeTag(row.title.replace(/\s+/g, ' '), 'artifact');
+  return [
+    `Artifact "${title}" (id ${row.id}) is at ${abs}, version ${row.version}. Its current content:`,
+    `<artifact id="${row.id}" version="${row.version}">`,
+    `${cut ? safe.slice(0, ARTIFACT_LIMIT) : safe}${cut ? '\n(cut short)' : ''}`,
+    '</artifact>',
+    `This conversation is ${owner}'s side chat on this document. To change it, edit the file at ${abs} directly or run \`pingu-artifact write ${row.id} --base ${row.version} < file\`. Keep it Markdown.`,
+  ].join('\n');
 }
 
 // The fenced block for one window-text file, or null when it can't be read (it is then listed by path like any file).
@@ -1871,7 +1903,7 @@ function videosNote(videos) {
   return `${base}; the poster${posters.length === 1 ? ' is' : 's are'} ${posters.join(', ')}.`;
 }
 
-export function buildPrompt(message, held = [], reactions = '', { owner = DEFAULT_OWNER_NAME, host = osHostname() } = {}) {
+export function buildPrompt(message, held = [], reactions = '', { owner = DEFAULT_OWNER_NAME, host = osHostname(), artifact = '' } = {}) {
   const files = message.meta.attachments ?? [];
   const voice = files.filter((f) => f.voice);
   const blocks = new Map(files.filter(isWindowText).map((f) => [f, windowTextBlock(f, owner)]).filter(([, block]) => block));
@@ -1883,7 +1915,7 @@ export function buildPrompt(message, held = [], reactions = '', { owner = DEFAUL
   if (list) parts.push(`Attachments (saved on ${host}; open them with the Read tool (not videos), images included):\n${list}`);
   parts.push(...blocks.values());
   const text = voice.length || list || blocks.size ? parts.filter(Boolean).join('\n\n') : message.text;
-  const lead = reactions ? `${reactions}\n\n---\n\n` : '';
+  const lead = [artifact, reactions].filter(Boolean).map((block) => `${block}\n\n---\n\n`).join('');
   if (!held.length) return `${lead}${text}`;
   const reports = held.map((m) => m.text.trim()).join('\n\n---\n\n');
   return `${lead}Reports that arrived since your last run (${held.length}), held for batching:\n\n${reports}\n\n---\n\nThis run's own message:\n\n${text}`;

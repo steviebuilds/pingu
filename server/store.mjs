@@ -9,7 +9,7 @@ export const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${randomBy
 const now = () => new Date().toISOString();
 const POSTER_SUFFIX = '-poster.jpg';
 const BOOLS = ['unread', 'needsYou', 'archived', 'pinned', 'fast', 'steveWaiting', 'readOnly', 'ephemeral', 'promoted', 'modelPinned'];
-const PUBLIC = ['id', 'bot', 'title', 'model', 'effort', 'status', 'unread', 'needsYou', 'archived', 'pinned', 'source', 'parentThreadId', 'fast', 'steveWaiting', 'readOnly', 'account', 'preview', 'pendingReports', 'openQuestions', 'lastAlertAt', 'routine', 'promoted', 'promotedAt', 'createdAt', 'updatedAt'];
+const PUBLIC = ['id', 'bot', 'title', 'model', 'effort', 'status', 'unread', 'needsYou', 'archived', 'pinned', 'source', 'parentThreadId', 'fast', 'steveWaiting', 'readOnly', 'account', 'preview', 'pendingReports', 'openQuestions', 'lastAlertAt', 'routine', 'promoted', 'promotedAt', 'artifactId', 'createdAt', 'updatedAt'];
 const CONTEXT_COUNTED = 5;
 const PREVIEW_ROLES = new Set(['user', 'assistant', 'error']);
 export const MAX_OWNER_REACTIONS = 8;
@@ -103,6 +103,18 @@ export class Store {
     if (!this.db.prepare('PRAGMA table_info(threads)').all().some((c) => c.name === 'modelPinned')) {
       this.db.exec('ALTER TABLE threads ADD COLUMN modelPinned INTEGER NOT NULL DEFAULT 0');
     }
+    if (!this.db.prepare('PRAGMA table_info(threads)').all().some((c) => c.name === 'artifactId')) this.db.exec('ALTER TABLE threads ADD COLUMN artifactId TEXT');
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS artifacts (
+        id TEXT PRIMARY KEY, title TEXT NOT NULL, path TEXT NOT NULL UNIQUE, bot TEXT NOT NULL, version INTEGER NOT NULL,
+        sha TEXT NOT NULL, updatedAt TEXT NOT NULL, updatedBy TEXT NOT NULL, createdAt TEXT NOT NULL, chatThreadId TEXT,
+        archived INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE TABLE IF NOT EXISTS artifact_versions (
+        artifactId TEXT NOT NULL, version INTEGER NOT NULL, content TEXT NOT NULL, sha TEXT NOT NULL, updatedBy TEXT NOT NULL,
+        createdAt TEXT NOT NULL, PRIMARY KEY (artifactId, version)
+      );
+    `);
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_routine ON threads (routine) WHERE routine IS NOT NULL');
     // parentRoutine: the routine of the parent thread when this thread was created, so a report whose parent was deleted
     // (a routine run that delegated and replied NO_REPLY) can start its replacement thread In Routines. Checked, not swallowed.
@@ -134,15 +146,74 @@ export class Store {
 
   // routine: a key of schedules.json (the caller has checked it); promoted: it starts in its bot's list instead of In Routines.
   // parentRoutine is recorded from the parent row (see the column's comment).
-  createThread({ bot, title, model, effort, source, sessionId, parentThreadId = null, fast = false, titleSource = 'explicit', steveWaiting = false, readOnly = false, ephemeral = false, routine = null, promoted = false, modelPinned = false }) {
+  createThread({ bot, title, model, effort, source, sessionId, parentThreadId = null, fast = false, titleSource = 'explicit', steveWaiting = false, readOnly = false, ephemeral = false, routine = null, promoted = false, modelPinned = false, artifactId = null }) {
     const id = newId('thr');
     const t = now();
     const isPromoted = Boolean(routine) && promoted;
     const parentRoutine = (parentThreadId ? this.db.prepare('SELECT routine FROM threads WHERE id = ?').get(parentThreadId)?.routine : null) ?? null;
     this.db
-      .prepare(`INSERT INTO threads (id, bot, title, model, effort, source, createdAt, updatedAt, sessionId, parentThreadId, fast, titleSource, steveWaiting, readOnly, ephemeral, routine, promoted, promotedAt, parentRoutine, modelPinned) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-      .run(id, bot, title, model, effort, source, t, t, sessionId, parentThreadId, fast ? 1 : 0, titleSource, steveWaiting ? 1 : 0, readOnly ? 1 : 0, ephemeral ? 1 : 0, routine || null, isPromoted ? 1 : 0, isPromoted ? t : null, parentRoutine, modelPinned ? 1 : 0);
+      .prepare(`INSERT INTO threads (id, bot, title, model, effort, source, createdAt, updatedAt, sessionId, parentThreadId, fast, titleSource, steveWaiting, readOnly, ephemeral, routine, promoted, promotedAt, parentRoutine, modelPinned, artifactId) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      .run(id, bot, title, model, effort, source, t, t, sessionId, parentThreadId, fast ? 1 : 0, titleSource, steveWaiting ? 1 : 0, readOnly ? 1 : 0, ephemeral ? 1 : 0, routine || null, isPromoted ? 1 : 0, isPromoted ? t : null, parentRoutine, modelPinned ? 1 : 0, artifactId);
     return this.getThread(id);
+  }
+
+
+  artifactRows({ archived = false } = {}) {
+    const where = archived === 'all' ? '' : `WHERE archived = ${archived ? 1 : 0}`;
+    return this.db.prepare(`SELECT * FROM artifacts ${where} ORDER BY updatedAt DESC, id`).all().map(toArtifactRow);
+  }
+
+  getArtifactRow(id) {
+    const row = this.db.prepare('SELECT * FROM artifacts WHERE id = ?').get(id);
+    return row && toArtifactRow(row);
+  }
+
+  artifactRowByPath(path) {
+    const row = this.db.prepare('SELECT * FROM artifacts WHERE path = ?').get(path);
+    return row && toArtifactRow(row);
+  }
+
+  insertArtifact({ id, title, path, bot, content, sha, by }) {
+    const t = now();
+    return this.transaction(() => {
+      this.db.prepare('INSERT INTO artifacts (id, title, path, bot, version, sha, updatedAt, updatedBy, createdAt, archived) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 0)').run(id, title, path, bot, sha, t, by, t);
+      this.db.prepare('INSERT INTO artifact_versions (artifactId, version, content, sha, updatedBy, createdAt) VALUES (?, 1, ?, ?, ?, ?)').run(id, content, sha, by, t);
+      return this.getArtifactRow(id);
+    });
+  }
+
+  addArtifactVersion(id, { content, sha, by }, keep = 200) {
+    const t = now();
+    return this.transaction(() => {
+      const version = this.getArtifactRow(id).version + 1;
+      this.db.prepare('INSERT INTO artifact_versions (artifactId, version, content, sha, updatedBy, createdAt) VALUES (?, ?, ?, ?, ?, ?)').run(id, version, content, sha, by, t);
+      this.db.prepare('UPDATE artifacts SET version = ?, sha = ?, updatedAt = ?, updatedBy = ? WHERE id = ?').run(version, sha, t, by, id);
+      this.db.prepare('DELETE FROM artifact_versions WHERE artifactId = ? AND version <= ?').run(id, version - keep);
+      return this.getArtifactRow(id);
+    });
+  }
+
+  updateArtifact(id, fields) {
+    const entries = Object.entries(fields);
+    if (entries.length) {
+      this.db.prepare(`UPDATE artifacts SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([key, value]) => (key === 'archived' ? (value ? 1 : 0) : value)), id);
+    }
+    return this.getArtifactRow(id);
+  }
+
+  deleteArtifact(id) {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM artifact_versions WHERE artifactId = ?').run(id);
+      this.db.prepare('DELETE FROM artifacts WHERE id = ?').run(id);
+    });
+  }
+
+  artifactVersion(id, version) {
+    return this.db.prepare('SELECT * FROM artifact_versions WHERE artifactId = ? AND version = ?').get(id, version);
+  }
+
+  artifactVersions(id, limit) {
+    return this.db.prepare('SELECT version, sha, updatedBy, createdAt, length(CAST(content AS BLOB)) AS size FROM artifact_versions WHERE artifactId = ? ORDER BY version DESC LIMIT ?').all(id, limit);
   }
 
   // Full row including internal fields (sessionId, sessionDir).
@@ -770,6 +841,10 @@ function overlay(row, at) {
   if (row.state === 'closed') return { state: 'closed', answer: null, answeredAt: null, snoozeUntil: null, closedAt: row.closedAt };
   if (row.snoozeUntil > at) return { state: 'snoozed', answer: null, answeredAt: null, snoozeUntil: row.snoozeUntil, closedAt: null };
   return { state: 'open', answer: null, answeredAt: null, snoozeUntil: null, closedAt: null };
+}
+
+function toArtifactRow(row) {
+  return { ...row, archived: Boolean(row.archived) };
 }
 
 function toMessage(row) {

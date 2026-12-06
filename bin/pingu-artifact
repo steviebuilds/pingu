@@ -1,0 +1,141 @@
+#!/usr/bin/env node
+// Reads and writes Pingu artifacts (versioned Markdown documents; /api/artifacts on localhost).
+//
+//   pingu-artifact list [--json]
+//   pingu-artifact show <id> [--json]                          prints the content; --json prints { artifact, content }
+//   pingu-artifact create --title T [--id ID] [--path REL] [--bot BOT] [< content]
+//   pingu-artifact write <id> [--base N] < content
+//   pingu-artifact path <id>                                   the document's absolute file path
+//
+// A document is a Markdown file in the data dir (its --path, default artifacts/<id>.md); the server keeps its history.
+// create with an existing --path and nothing on stdin registers that file where it is. write without --base reads the
+// current version first and writes on top of it; with --base N and a newer document the server merges the two edits
+// line by line, or refuses when they touch the same lines (exit 3, the current version number on stderr). A bot can also
+// edit the file directly: the server notices and records it as a new version. Inside a run the writer is bot:$PINGU_BOT.
+// write prints the new version number, followed by " merged" when the server merged it with a newer version.
+// Exit codes: 0 ok, 1 failed, 2 bad usage, 3 conflict, 4 no such artifact.
+'use strict';
+const http = require('node:http');
+
+const USAGE = [
+  'usage: pingu-artifact list [--json]',
+  '       pingu-artifact show <id> [--json]',
+  '       pingu-artifact create --title T [--id ID] [--path REL] [--bot BOT] [< content]',
+  '       pingu-artifact write <id> [--base N] < content',
+  '       pingu-artifact path <id>',
+].join('\n');
+
+function fail(message, code = 1) {
+  console.error(`pingu-artifact: ${message}`);
+  process.exit(code);
+}
+
+const args = process.argv.slice(2);
+const command = args.shift();
+if (!command || command === '-h' || command === '--help') {
+  console.log(USAGE);
+  process.exit(command ? 0 : 2);
+}
+const VALUE_OPTIONS = { list: [], show: [], create: ['title', 'id', 'path', 'bot'], write: ['base'], path: [] };
+if (!(command in VALUE_OPTIONS)) fail(`unknown command ${command}\n${USAGE}`, 2);
+const options = {};
+const positional = [];
+for (let i = 0; i < args.length; i++) {
+  const arg = args[i];
+  if (arg === '-h' || arg === '--help') {
+    console.log(USAGE);
+    process.exit(0);
+  } else if (arg === '--json' && ['list', 'show'].includes(command)) options.json = true;
+  else if (arg.startsWith('--') && VALUE_OPTIONS[command].includes(arg.slice(2))) {
+    if (args[i + 1] === undefined) fail(`${arg} needs a value`, 2);
+    options[arg.slice(2)] = args[++i];
+  } else if (arg.startsWith('--')) fail(`unknown option ${arg}\n${USAGE}`, 2);
+  else positional.push(arg);
+}
+const needsId = command !== 'list' && command !== 'create';
+if (positional.length !== (needsId ? 1 : 0)) fail(USAGE, 2);
+const id = positional[0];
+if (command === 'create' && !options.title?.trim()) fail('--title is required', 2);
+let base;
+if (options.base !== undefined) {
+  if (!/^[1-9]\d*$/.test(options.base)) fail('--base must be a version number', 2);
+  base = Number(options.base);
+}
+
+const origin = process.env.PINGU_URL || 'http://127.0.0.1:7470';
+const by = process.env.PINGU_BOT ? `bot:${process.env.PINGU_BOT}` : undefined;
+
+function request(method, path, body) {
+  return new Promise((resolve) => {
+    const payload = body === undefined ? undefined : JSON.stringify(body);
+    const url = new URL(path, origin);
+    const req = http.request(url, { method, timeout: 30_000, headers: payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } }, (res) => {
+      let out = '';
+      res.setEncoding('utf8');
+      res.on('data', (chunk) => (out += chunk));
+      res.on('error', (error) => fail(error.message));
+      res.on('end', () => {
+        let data = null;
+        try {
+          data = out ? JSON.parse(out) : null;
+        } catch {
+          fail(`HTTP ${res.statusCode}: ${out.slice(0, 500)}`);
+        }
+        resolve({ status: res.statusCode, data });
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('timed out')));
+    req.on('error', (error) => fail(`can't reach the Pingu server at ${url.origin}: ${error.message}`));
+    req.end(payload);
+  });
+}
+
+function check({ status, data }) {
+  if (status === 404 && /artifact not found/i.test(data?.error ?? '')) fail(`no such artifact ${id}`, 4);
+  if (status >= 300) fail(data?.error ?? `HTTP ${status}`);
+  return data;
+}
+
+function readStdin() {
+  return new Promise((resolve) => {
+    let text = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (chunk) => (text += chunk));
+    process.stdin.on('end', () => resolve(text));
+  });
+}
+
+const path = (suffix = '') => `/api/artifacts/${encodeURIComponent(id)}${suffix}`;
+
+async function main() {
+  if (command === 'list') {
+    const list = check(await request('GET', '/api/artifacts'));
+    if (options.json) return console.log(JSON.stringify(list, null, 2));
+    for (const a of list) console.log(`${a.id}\tv${a.version}\t${a.archived ? '(archived) ' : ''}${a.title}\t${a.path}\t${a.updatedAt}`);
+  } else if (command === 'show') {
+    const data = check(await request('GET', path()));
+    if (options.json) console.log(JSON.stringify(data, null, 2));
+    else process.stdout.write(data.content);
+  } else if (command === 'path') {
+    const { artifact } = check(await request('GET', path()));
+    console.log(artifact.absPath);
+  } else if (command === 'create') {
+    const content = process.stdin.isTTY ? '' : await readStdin();
+    const body = { title: options.title.trim(), id: options.id, path: options.path, bot: options.bot, content: content === '' ? undefined : content, by };
+    const { artifact } = check(await request('POST', '/api/artifacts', body));
+    console.log(artifact.id);
+  } else {
+    if (process.stdin.isTTY) fail('pipe the new content on stdin', 2);
+    const content = await readStdin();
+    if (base === undefined) base = check(await request('GET', path())).artifact.version;
+    const res = await request('PUT', path(), { content, baseVersion: base, by });
+    if (res.status === 409 && res.data?.error === 'conflict') {
+      console.error(`pingu-artifact: ${id} changed since version ${base} and the edits overlap; nothing written. Current version: ${res.data.artifact.version}`);
+      process.exit(3);
+    }
+    const { artifact, merged } = check(res);
+    console.log(merged ? `${artifact.version} merged` : String(artifact.version));
+  }
+}
+
+main().catch((error) => fail(error.message));
