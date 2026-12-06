@@ -152,6 +152,13 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView, !applyingOutsideText else { return }
             touched = true
+            guard ComposerTextSync.viewEditMayWrite(binding: parent.text, lastSynced: lastSynced) else {
+                // external: AppKit can commit a pending autocorrection or inline prediction after Return or a click
+                // on Send has already cleared the binding; the view still holds the sent text, so put the clear back.
+                applyOutsideText(parent.text, to: textView, discardingMarkedText: true)
+                if textView.string == parent.text { lastSynced = parent.text }
+                return
+            }
             lastSynced = textView.string
             parent.text = textView.string
             recalculateHeight()
@@ -181,10 +188,14 @@ struct ComposerTextView: NSViewRepresentable {
         func applyOutsideText(_ newText: String, to textView: NSTextView, discardingMarkedText: Bool = false) {
             applyingOutsideText = true
             defer { applyingOutsideText = false }
-            if discardingMarkedText {
+            if discardingMarkedText || newText.isEmpty {
+                // external: the input method keeps its own state (an inline prediction, a composition, a spelling
+                // correction bubble) and draws it over the text; it must be told the text it was working on is gone.
+                NSSpellChecker.shared.dismissCorrectionIndicator(for: textView)
                 textView.inputContext?.discardMarkedText()
                 textView.unmarkText()
             }
+            defer { Self.redisplay(textView, emptied: newText.isEmpty) }
             if !touched && textView.string.isEmpty {
                 // Loading the saved draft into a fresh composer: not an edit, so nothing to undo.
                 touched = true
@@ -220,6 +231,17 @@ struct ComposerTextView: NSViewRepresentable {
             let clampedStart = min(start, length)
             textView.setSelectedRange(NSRange(location: clampedStart, length: min(end, length) - clampedStart))
             recalculateHeight()
+        }
+
+        static func redisplay(_ textView: NSTextView, emptied: Bool) {
+            if let clip = textView.enclosingScrollView?.contentView {
+                if emptied && clip.bounds.origin != .zero {
+                    clip.scroll(to: .zero)
+                    textView.enclosingScrollView?.reflectScrolledClipView(clip)
+                }
+                clip.needsDisplay = true
+            }
+            textView.needsDisplay = true
         }
 
         /// The smallest single replacement that turns `old` into `new`: the text between their common
@@ -298,6 +320,20 @@ struct ComposerTextView: NSViewRepresentable {
 
 final class PastingTextView: NSTextView {
     var onPasteAttachments: ((AttachmentBatch) -> Void)?
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        super.insertText(string, replacementRange: replacementRange)
+        // external: with an inline prediction showing, the text input system takes Return before keyDown, commits
+        // the grey prediction through insertText and drops the key, so Return would never send. A keyboard layout
+        // only does that for a prediction; an input method's composition (Vietnamese, Japanese) still takes Return.
+        guard let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+              event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock]).isEmpty,
+              let inserted = (string as? String) ?? (string as? NSAttributedString)?.string,
+              inserted != "\n", inserted != "\r", !hasMarkedText(),
+              inputContext?.selectedKeyboardInputSource?.contains(".keylayout.") == true else { return }
+        doCommand(by: #selector(NSResponder.insertNewline(_:)))
+    }
+
     /// True from the time a drag carrying files or an image enters until it ends, so the text
     /// drag machinery (drop caret, insertion) only sees drags that really are text.
     private var attachmentDrag = false

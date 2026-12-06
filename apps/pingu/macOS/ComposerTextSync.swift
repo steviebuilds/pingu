@@ -8,4 +8,8 @@ enum ComposerTextSync: Equatable {
         if !hasMarkedText { return .apply }
         return binding == lastSynced ? .leave : .discardMarkedTextAndApply
     }
+
+    static func viewEditMayWrite(binding: String, lastSynced: String) -> Bool {
+        binding == lastSynced
+    }
 }

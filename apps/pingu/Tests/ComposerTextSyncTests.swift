@@ -14,7 +14,19 @@ struct ComposerTextSyncTests {
              ComposerTextSync.decide(binding: "restored draft", lastSynced: "", shown: "", hasMarkedText: false),
              .apply),
         ]
+        let writes: [(String, Bool, Bool)] = [
+            ("typing writes to the binding",
+             ComposerTextSync.viewEditMayWrite(binding: "Yeah I have", lastSynced: "Yeah I have"), true),
+            ("an autocorrection committed after send doesn't bring the text back",
+             ComposerTextSync.viewEditMayWrite(binding: "", lastSynced: "cause youre running slow"), false),
+            ("an accepted prediction doesn't overwrite a restored draft",
+             ComposerTextSync.viewEditMayWrite(binding: "restored draft", lastSynced: "Thanks for the quick upd"), false),
+        ]
         var failed = 0
+        for (name, got, want) in writes {
+            if got != want { failed += 1 }
+            print("\(got == want ? "PASS" : "FAIL") \(name) (\(got))")
+        }
         for (name, got, want) in cases {
             if got != want { failed += 1 }
             print("\(got == want ? "PASS" : "FAIL") \(name) (\(got))")

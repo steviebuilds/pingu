@@ -1325,14 +1325,20 @@ enum DebugHooks {
                 let binding = coordinator?.parent.text ?? "<no coordinator>"
                 let marked = textView.hasMarkedText()
                 let syncs = coordinator?.debugSyncs ?? -1
-                let key = "\(textView.string)|\(binding)|\(marked)|\(syncs)"
+                let views = NSApp.windows.flatMap { allComposers(in: $0.contentView?.superview ?? $0.contentView) }
+                let texts = views.map { $0 === textView ? "*" + $0.string : $0.string }
+                let markedText = marked ? (textView.attributedSubstring(forProposedRange: textView.markedRange(), actualRange: nil)?.string ?? "?") : ""
+                let key = "\(textView.string)|\(binding)|\(marked)|\(syncs)|\(texts)|\(markedText)"
                 guard !event.isEmpty || key != last else { return }
                 last = key
                 samples.append(["ms": (Date().timeIntervalSince(start) * 10000).rounded() / 10, "event": event, "shown": textView.string,
                                 "binding": binding, "marked": marked, "markedRange": NSStringFromRange(textView.markedRange()),
+                                "markedText": markedText, "lastSynced": coordinator?.lastSynced ?? "", "views": texts,
+                                "frame": NSStringFromRect(textView.frame), "clip": NSStringFromRect(textView.enclosingScrollView?.contentView.bounds ?? .zero),
                                 "syncs": syncs, "toast": store.toast ?? ""])
             }
             sample("start")
+            composerProbeMark = { sample($0) }
             for step in probe.steps {
                 DispatchQueue.main.asyncAfter(deadline: .now() + step.at) {
                     MainActor.assumeIsolated {
@@ -1355,12 +1361,32 @@ enum DebugHooks {
                     guard Date().timeIntervalSince(start) >= probe.seconds else { return }
                     timer.invalidate()
                     sample("end")
+                    composerProbeMark = nil
                     if let data = try? JSONSerialization.data(withJSONObject: samples, options: [.prettyPrinted]) {
                         try? data.write(to: URL(fileURLWithPath: probe.path))
                     }
                 }
             }
             RunLoop.main.add(timer, forMode: .common)
+        }
+        on("composermark") { label in composerProbeMark?(label) }
+        on("screencapture") { json in
+            guard let arguments = try? JSONDecoder().decode([String].self, from: Data(json.utf8)) else { return }
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+            process.arguments = arguments
+            try? process.run()
+        }
+        on("composerframe") { path in
+            guard let window = mainWindow, let textView = findComposer(in: window.contentView),
+                  let scroll = textView.enclosingScrollView, let screen = window.screen ?? NSScreen.main else { return }
+            let rect = window.convertToScreen(scroll.convert(scroll.bounds, to: nil))
+            let info: [String: Any] = ["x": rect.minX, "y": screen.frame.maxY - rect.maxY, "w": rect.width, "h": rect.height,
+                                       "window": NSStringFromRect(window.frame), "screen": NSStringFromRect(screen.frame),
+                                       "screenRecording": CapturePermissions.screenRecording, "active": NSApp.isActive]
+            if let data = try? JSONSerialization.data(withJSONObject: info, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
         }
         on("composerstate") { path in
             // What the composer shows, what the store holds and what is in the drafts file.
@@ -1795,6 +1821,14 @@ enum DebugHooks {
     private static func allViews(in view: NSView?) -> [NSView] {
         guard let view else { return [] }
         return [view] + view.subviews.flatMap { allViews(in: $0) }
+    }
+
+    private static var composerProbeMark: (@MainActor (String) -> Void)?
+
+    private static func allComposers(in view: NSView?) -> [PastingTextView] {
+        guard let view else { return [] }
+        if let textView = view as? PastingTextView { return [textView] }
+        return view.subviews.flatMap { allComposers(in: $0) }
     }
 
     private static func findComposer(in view: NSView?) -> PastingTextView? {
