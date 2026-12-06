@@ -152,13 +152,10 @@ struct ComposerTextView: NSViewRepresentable {
         func textDidChange(_ notification: Notification) {
             guard let textView, !applyingOutsideText else { return }
             touched = true
-            guard ComposerTextSync.viewEditMayWrite(binding: parent.text, lastSynced: lastSynced) else {
-                // external: AppKit can commit a pending autocorrection or inline prediction after Return or a click
-                // on Send has already cleared the binding; the view still holds the sent text, so put the clear back.
-                applyOutsideText(parent.text, to: textView, discardingMarkedText: true)
-                if textView.string == parent.text { lastSynced = parent.text }
-                return
-            }
+            // external: AppKit can commit a pending autocorrection or inline prediction after Return or a click on
+            // Send has already cleared the binding. Writing the view's text back would undo the clear; the queued
+            // updateNSView applies it once the input system's callback has returned.
+            guard ComposerTextSync.viewEditMayWrite(binding: parent.text, lastSynced: lastSynced) else { return }
             lastSynced = textView.string
             parent.text = textView.string
             recalculateHeight()
@@ -321,12 +318,22 @@ struct ComposerTextView: NSViewRepresentable {
 final class PastingTextView: NSTextView {
     var onPasteAttachments: ((AttachmentBatch) -> Void)?
 
+    private var lastMarkedLength = 0
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if hasMarkedText() { lastMarkedLength = markedRange().length }
+    }
+
     override func insertText(_ string: Any, replacementRange: NSRange) {
+        let committedLength = max(markedRange().length, lastMarkedLength)
+        lastMarkedLength = 0
         super.insertText(string, replacementRange: replacementRange)
-        // external: with an inline prediction showing, the text input system takes Return before keyDown, commits
-        // the grey prediction through insertText and drops the key, so Return would never send. A keyboard layout
-        // only does that for a prediction; an input method's composition (Vietnamese, Japanese) still takes Return.
-        guard let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
+        // external: with an inline prediction showing, the text input system takes Return before keyDown, unmarks
+        // the grey prediction, commits it through insertText and drops the key, so Return would never send. With a
+        // keyboard layout only a prediction marks a whole word; press-and-hold marks the one letter it replaces, and
+        // an input method's composition (Vietnamese, Japanese) still takes Return.
+        guard committedLength > 1, let event = NSApp.currentEvent, event.type == .keyDown, event.keyCode == 36 || event.keyCode == 76,
               event.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.function, .numericPad, .capsLock]).isEmpty,
               let inserted = (string as? String) ?? (string as? NSAttributedString)?.string,
               inserted != "\n", inserted != "\r", !hasMarkedText(),
