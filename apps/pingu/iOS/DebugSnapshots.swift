@@ -127,9 +127,27 @@ enum DebugSnapshots {
         case "compose": store.startNewThread()
         case "newchief": store.startNewThread(bot: PinguDefaults.chiefOfStaff)
         case "sidebar":
-            let items: [String: SidebarItem] = ["routines": .routines, "inbox": .home, "questions": .questions, "archived": .archived]
+            let items: [String: SidebarItem] = ["routines": .routines, "inbox": .home, "questions": .questions, "archived": .archived, "artifacts": .artifacts]
             store.selectSidebar(items[argument] ?? .bot(argument))
         case "routine": store.routineSelection = argument
+        case "artifact":
+            store.selectSidebar(.artifacts)
+            store.artifacts.selection = argument
+        case "artifacttype": store.artifacts.openEditor?.debugInsert(argument)
+        case "artifactkill": store.artifacts.openEditor?.debugKillContentProcess()
+        case "artifactflush": store.artifacts.openEditor?.flush()
+        case "artifactchat": store.artifacts.chatShown = argument != "off"
+        case "artifactconflict":
+            if argument == "keep" { store.artifacts.openEditor?.keepMine() } else { store.artifacts.openEditor?.useTheirs() }
+        case "artifactstate":
+            fields["chatShown"] = store.artifacts.chatShown
+            fields["list"] = store.artifacts.list.map { "\($0.id) v\($0.version) chat=\($0.chatThreadId ?? "-")" }
+            if let editor = store.artifacts.openEditor { fields["editor"] = editor.debugState() }
+        case "type":
+            let field = composerField
+            if field?.isFirstResponder == false { field?.becomeFirstResponder() }
+            (field as? UIKeyInput)?.insertText(argument)
+            fields["composer"] = composerState
         case "run":
             // `run=<thread id>`: opens a routine run from its routine's recent runs.
             if let routine = store.threads[argument]?.routine { store.openRun(argument, routine: routine) } else { fields["missing"] = argument }

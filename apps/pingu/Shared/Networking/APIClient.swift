@@ -222,6 +222,53 @@ final class APIClient: Sendable {
         try await request("POST", "/api/threads/\(Self.idPath(id))/messages", body: SendMessageBody(text: text, attachments: attachments), timeout: attachments?.isEmpty == false ? Self.uploadTimeout : nil)
     }
 
+
+    enum ArtifactSave: Sendable {
+        case saved(ArtifactDetail)
+        case conflict(ArtifactDetail)
+    }
+
+    func artifacts() async throws -> [Artifact] {
+        let items: [Lossy<Artifact>] = try await request("GET", "/api/artifacts", query: [URLQueryItem(name: "archived", value: "false")])
+        return items.compactMap(\.value)
+    }
+
+    func artifact(_ id: String) async throws -> ArtifactDetail {
+        try await request("GET", "/api/artifacts/\(Self.idPath(id))")
+    }
+
+    func createArtifact(_ body: ArtifactCreateBody) async throws -> ArtifactDetail {
+        try await request("POST", "/api/artifacts", body: body)
+    }
+
+    func saveArtifact(_ id: String, content: String, baseVersion: Int) async throws -> ArtifactSave {
+        guard hasServer else { throw APIError.noServer }
+        var request = URLRequest(url: url("/api/artifacts/\(Self.idPath(id))"))
+        request.httpMethod = "PUT"
+        request.httpBody = try JSONEncoder().encode(ArtifactSaveBody(content: content, baseVersion: baseVersion))
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if http.statusCode == 409 {
+            if let current = try? JSONDecoder.pingu.decode(ArtifactDetail.self, from: data) { return .conflict(current) }
+            return .conflict(try await artifact(id))
+        }
+        if http.statusCode == 400, let current = try? await artifact(id), current.artifact.version != baseVersion {
+            return .conflict(current)
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let message = (try? JSONDecoder().decode(ServerErrorBody.self, from: data).error)
+                ?? String(decoding: data.prefix(300), as: UTF8.self)
+            throw APIError(status: http.statusCode, message: message)
+        }
+        return .saved(try JSONDecoder.pingu.decode(ArtifactDetail.self, from: data))
+    }
+
+    func artifactChat(_ id: String, text: String, attachments: [AttachmentPayload]?) async throws -> ArtifactChatReply {
+        try await request("POST", "/api/artifacts/\(Self.idPath(id))/chat", body: SendMessageBody(text: text, attachments: attachments),
+                          timeout: attachments?.isEmpty == false ? Self.uploadTimeout : nil)
+    }
+
     /// Every open question card across the threads, then the snoozed ones. 404 from a server older than 1.20.0.
     func questions() async throws -> QuestionList { try await request("GET", "/api/questions") }
 

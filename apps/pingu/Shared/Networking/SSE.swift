@@ -20,6 +20,8 @@ enum PinguEvent: Sendable {
     case botUpdated(Bot)
     /// `accounts.logins`: the whole list of dead or expiring Claude logins (server 1.27.0).
     case accountsLogins([ClaudeLogin])
+    case artifactUpdated(Artifact)
+    case artifactDeleted(String)
     case other
 
     init(_ event: ServerEvent) {
@@ -63,6 +65,16 @@ enum PinguEvent: Sendable {
                 self = .botUpdated(bot)
                 return
             }
+        case "artifact.updated":
+            if let envelope = try? decoder.decode(ArtifactEnvelope.self, from: event.data) {
+                self = .artifactUpdated(envelope.artifact)
+                return
+            }
+        case "artifact.deleted":
+            if let ref = try? decoder.decode(IDRef.self, from: event.data) {
+                self = .artifactDeleted(ref.id)
+                return
+            }
         case "accounts.logins":
             if let list = try? decoder.decode(LoginList.self, from: event.data) {
                 self = .accountsLogins(list.logins)
@@ -73,6 +85,10 @@ enum PinguEvent: Sendable {
         }
         self = .other
     }
+}
+
+private struct ArtifactEnvelope: Decodable {
+    var artifact: Artifact
 }
 
 enum SSEItem: Sendable {

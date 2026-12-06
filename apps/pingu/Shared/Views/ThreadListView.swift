@@ -34,6 +34,10 @@ struct ThreadListView: View {
                 RoutinesListView()
                     .loginBanners()
                     .columnTitle("Routines")
+            case .artifacts:
+                ArtifactsListView()
+                    .loginBanners()
+                    .columnTitle("Artifacts")
             case nil:
                 #if os(macOS)
                 ContentUnavailableView("Pick a bot", systemImage: "sidebar.left")
@@ -58,12 +62,21 @@ struct ThreadListView: View {
             ToolbarSpacer(.flexible, placement: .primaryAction)
             #endif
             ToolbarItem(placement: .primaryAction) {
-                Button {
-                    store.startNewThread()
-                } label: {
-                    Label("New Thread", systemImage: "square.and.pencil")
+                if store.sidebarSelection == .artifacts {
+                    Button {
+                        store.artifacts.naming = true
+                    } label: {
+                        Label("New Artifact", systemImage: "plus")
+                    }
+                    .help("New artifact")
+                } else {
+                    Button {
+                        store.startNewThread()
+                    } label: {
+                        Label("New Thread", systemImage: "square.and.pencil")
+                    }
+                    .help("New thread (⌘N)")
                 }
-                .help("New thread (⌘N)")
             }
             #if os(iOS)
             // On iPhone the home's profile button is a back tap away, so the list carries its own.

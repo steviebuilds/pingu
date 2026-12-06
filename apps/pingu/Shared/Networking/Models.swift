@@ -78,6 +78,7 @@ struct ChatThread: Codable, Identifiable, Hashable {
     var promoted: Bool
     var promotedAt: Date?
     var helpers: ThreadHelpers?
+    var artifactId: String?
     var createdAt: Date
     var updatedAt: Date
 
@@ -103,6 +104,7 @@ struct ChatThread: Codable, Identifiable, Hashable {
         promoted = (try? c.decodeIfPresent(Bool.self, forKey: .promoted)) ?? false
         promotedAt = try? c.decodeIfPresent(Date.self, forKey: .promotedAt)
         helpers = try? c.decodeIfPresent(ThreadHelpers.self, forKey: .helpers)
+        artifactId = try? c.decodeIfPresent(String.self, forKey: .artifactId)
         createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
         updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? createdAt
     }
@@ -908,6 +910,71 @@ struct MessageDelta: Decodable {
     var threadId: String
     var messageId: String
     var text: String
+}
+
+struct Artifact: Codable, Identifiable, Hashable, Sendable {
+    var id: String
+    var title: String
+    var path: String
+    var bot: String
+    var version: Int
+    var sha: String
+    var size: Int
+    var updatedAt: Date
+    var updatedBy: String
+    var createdAt: Date
+    var chatThreadId: String?
+    var archived: Bool
+    var preview: String
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? id
+        path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
+        bot = (try? c.decodeIfPresent(String.self, forKey: .bot)) ?? PinguDefaults.chiefOfStaff
+        version = (try? c.decodeIfPresent(Int.self, forKey: .version)) ?? 0
+        sha = (try? c.decodeIfPresent(String.self, forKey: .sha)) ?? ""
+        size = (try? c.decodeIfPresent(Int.self, forKey: .size)) ?? 0
+        createdAt = (try? c.decodeIfPresent(Date.self, forKey: .createdAt)) ?? Date()
+        updatedAt = (try? c.decodeIfPresent(Date.self, forKey: .updatedAt)) ?? createdAt
+        updatedBy = (try? c.decodeIfPresent(String.self, forKey: .updatedBy)) ?? ""
+        chatThreadId = try? c.decodeIfPresent(String.self, forKey: .chatThreadId)
+        archived = (try? c.decodeIfPresent(Bool.self, forKey: .archived)) ?? false
+        preview = (try? c.decodeIfPresent(String.self, forKey: .preview)) ?? ""
+    }
+
+    var displayTitle: String { title.isEmpty ? "Untitled" : title }
+}
+
+struct ArtifactDetail: Decodable, Sendable {
+    var artifact: Artifact
+    var content: String
+    var merged: Bool?
+}
+
+struct ArtifactSaveBody: Encodable {
+    var content: String
+    var baseVersion: Int
+}
+
+struct ArtifactCreateBody: Encodable {
+    var title: String
+    var bot: String?
+    var content: String?
+}
+
+struct ArtifactChatReply: Decodable, Sendable {
+    var thread: ChatThread
+    var message: ChatMessage?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        thread = try c.decode(ChatThread.self, forKey: .thread)
+        message = try? c.decodeIfPresent(ChatMessage.self, forKey: .message)
+    }
+
+    private enum CodingKeys: String, CodingKey { case thread, message }
 }
 
 struct ServerErrorBody: Decodable {

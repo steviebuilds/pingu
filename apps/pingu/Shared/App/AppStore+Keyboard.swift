@@ -39,7 +39,7 @@ extension AppStore {
         state.hasComposer = selection != nil
         switch sidebarSelection {
         case .bot, .archived: state.showsThreadList = true
-        case .questions, .routines, nil: state.showsThreadList = false
+        case .questions, .routines, .artifacts, nil: state.showsThreadList = false
         }
         state.bots = bots.prefix(6).map { CommandState.BotEntry(id: $0.id, name: $0.name) }
         // Observation reports every set, even of an equal value; this one is set only when something changed.
@@ -51,7 +51,7 @@ extension AppStore {
         switch sidebarSelection {
         case .bot(let botID): list = threadsNeedingYouFirst(for: botID)
         case .archived: list = archivedList
-        case .questions, .routines, nil: return []
+        case .questions, .routines, .artifacts, nil: return []
         }
         return threadSearch.isEmpty ? list : list.filter(matchesSearch)
     }

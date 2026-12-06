@@ -63,6 +63,9 @@ struct RootView: View {
         .onChange(of: store.routineSelection) { _, id in
             if id != nil, store.sidebarSelection == .routines { compactColumn = .detail }
         }
+        .onChange(of: store.artifacts.selection) { _, id in
+            if id != nil, store.sidebarSelection == .artifacts { compactColumn = .detail }
+        }
         #if DEBUG && os(iOS)
         .onChange(of: compactColumn, initial: true) { _, column in
             DebugLog.note("compactColumn", ["column": "\(column)"])
@@ -197,7 +200,13 @@ struct DetailView: View {
 
     @ViewBuilder
     private var routinesOrThread: some View {
-        if store.sidebarSelection == .routines {
+        if store.sidebarSelection == .artifacts {
+            if let id = store.artifacts.selection {
+                ArtifactDetailView(artifactID: id).id("artifact-\(id)")
+            } else {
+                ArtifactsPlaceholderView()
+            }
+        } else if store.sidebarSelection == .routines {
             if let id = store.routineSelection {
                 routineDetail(id)
             } else {

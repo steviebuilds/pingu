@@ -35,6 +35,7 @@ private struct ScrollTrigger: Equatable {
 
 struct ChatView: View {
     let threadID: String
+    var embedded = false
     @Environment(AppStore.self) private var store
     @State private var position = ScrollPosition(edge: .bottom)
     @State private var pinnedToBottom = true
@@ -294,69 +295,71 @@ struct ChatView: View {
             }
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            ComposerView(mode: .thread(threadID)) {
+            ComposerView(mode: .thread(threadID), runControls: !embedded) {
                 jumpToBottom()
             }
         }
         #if os(macOS)
-        .toolbarBand()
+        .unlessEmbedded(embedded) { $0.toolbarBand() }
         #endif
         // One voice note plays at a time, and none carries on into another thread.
         .onChange(of: threadID) { _, _ in VoicePlayer.shared.stop() }
         .onDisappear { VoicePlayer.shared.stop() }
         .modifier(AttachmentDropModifier(key: ComposerMode.thread(threadID).draftKey))
         .modifier(ImagePreviewHost(previewer: previewer))
-        .screenTitle(thread?.displayTitle ?? "Thread")
-        #if os(macOS)
-        .navigationSubtitle(subtitle(thread))
-        #endif
-        .toolbar {
+        .unlessEmbedded(embedded) { view in
+            view.screenTitle(thread?.displayTitle ?? "Thread")
             #if os(macOS)
-            ToolbarItem(placement: .automatic) {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(thread?.displayTitle ?? "Thread")
-                        .font(.headline)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                    Text(subtitle(thread))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
-                }
-                .padding(.leading, 6)
-                // A toolbar item keeps its own width, so a long title would push the buttons after it
-                // into the overflow menu. The widest it may be is the detail column's less room for
-                // those buttons, and the title ends in an ellipsis inside it.
-                .frame(maxWidth: macTitleWidth(needsYou: thread?.needsYou ?? false), alignment: .leading)
-            }
-            .sharedBackgroundVisibility(.hidden)
-            ToolbarSpacer(.flexible)
+            .navigationSubtitle(subtitle(thread))
             #endif
-            if let thread {
-                if thread.needsYou {
-                    ToolbarItem(placement: .automatic) {
-                        Button {
-                            store.resolve(thread.id)
-                        } label: {
-                            // Icon only on iPhone, where the bar title needs the room.
-                            #if os(macOS)
-                            Label("Resolve", systemImage: "checkmark.circle")
-                                .labelStyle(.titleAndIcon)
-                            #else
-                            Label("Resolve", systemImage: "checkmark.circle")
-                            #endif
-                        }
-                        .help("Mark resolved (⇧⌘D)")
-                    }
-                }
+            .toolbar {
+                #if os(macOS)
                 ToolbarItem(placement: .automatic) {
-                    Menu {
-                        ThreadMenuItems(thread: thread)
-                    } label: {
-                        Label("Thread", systemImage: "ellipsis")
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(thread?.displayTitle ?? "Thread")
+                            .font(.headline)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                        Text(subtitle(thread))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                     }
-                    .help("Thread actions")
+                    .padding(.leading, 6)
+                    // A toolbar item keeps its own width, so a long title would push the buttons after it
+                    // into the overflow menu. The widest it may be is the detail column's less room for
+                    // those buttons, and the title ends in an ellipsis inside it.
+                    .frame(maxWidth: macTitleWidth(needsYou: thread?.needsYou ?? false), alignment: .leading)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarSpacer(.flexible)
+                #endif
+                if let thread {
+                    if thread.needsYou {
+                        ToolbarItem(placement: .automatic) {
+                            Button {
+                                store.resolve(thread.id)
+                            } label: {
+                                // Icon only on iPhone, where the bar title needs the room.
+                                #if os(macOS)
+                                Label("Resolve", systemImage: "checkmark.circle")
+                                    .labelStyle(.titleAndIcon)
+                                #else
+                                Label("Resolve", systemImage: "checkmark.circle")
+                                #endif
+                            }
+                            .help("Mark resolved (⇧⌘D)")
+                        }
+                    }
+                    ToolbarItem(placement: .automatic) {
+                        Menu {
+                            ThreadMenuItems(thread: thread)
+                        } label: {
+                            Label("Thread", systemImage: "ellipsis")
+                        }
+                        .help("Thread actions")
+                    }
                 }
             }
         }
@@ -786,3 +789,14 @@ struct ChatProbeRow: ViewModifier {
     }
 }
 #endif
+
+extension View {
+    @ViewBuilder
+    func unlessEmbedded<Content: View>(_ embedded: Bool, _ transform: (Self) -> Content) -> some View {
+        if embedded {
+            self
+        } else {
+            transform(self)
+        }
+    }
+}

@@ -37,7 +37,18 @@ final class PinguAppDelegate: NSObject, NSApplicationDelegate {
         AppStore.shared.didFailToRegisterForPush(error)
     }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        let artifacts = AppStore.shared.artifacts
+        guard artifacts.hasEditors else { return .terminateNow }
+        Task { @MainActor in
+            await artifacts.flushAll(within: 3)
+            sender.reply(toApplicationShouldTerminate: true)
+        }
+        return .terminateLater
+    }
+
     func applicationWillTerminate(_ notification: Notification) {
+        AppStore.shared.artifacts.persistAll()
         presenceMonitor?.stopForQuit()
         AppStore.shared.saveCacheNow()
         AppStore.shared.saveDraftsNow()

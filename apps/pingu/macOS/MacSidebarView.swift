@@ -166,6 +166,13 @@ struct MacSidebarView: View {
                     .font(.system(size: size * 0.47, weight: .medium))
                     .foregroundStyle(.secondary)
             }
+            SidebarRow(layout: layout, title: "Artifacts", selected: store.sidebarSelection == .artifacts) {
+                select(.artifacts)
+            } icon: { size in
+                Image(systemName: "doc.richtext")
+                    .font(.system(size: size * 0.47, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
             SidebarRow(layout: layout, title: "Archived", selected: store.sidebarSelection == .archived) {
                 select(.archived)
             } icon: { size in
@@ -192,7 +199,7 @@ struct MacSidebarView: View {
         var items: [SidebarItem] = [.questions]
         if let chief = store.chiefBot { items.append(.bot(chief.id)) }
         if store.leadsExpanded { items += store.leadBots.map { .bot($0.id) } }
-        return items + [.routines, .archived]
+        return items + [.routines, .artifacts, .archived]
     }
 
     private func move(_ offset: Int) {

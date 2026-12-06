@@ -6,6 +6,7 @@ import Quartz
 import SwiftUI
 import UniformTypeIdentifiers
 import UserNotifications
+import WebKit
 
 /// The question card a hook names: from the thread's messages when they are loaded, else from Questions' list.
 @MainActor
@@ -43,6 +44,8 @@ enum DebugHooks {
             case "questions": store.selectSidebar(.questions)
             case "routines": store.selectSidebar(.routines)
             case "archived": store.selectSidebar(.archived)
+            case "artifacts": store.selectSidebar(.artifacts)
+            case let id where id.hasPrefix("artifact:"): store.selectSidebar(.artifacts); store.artifacts.selection = String(id.dropFirst(9))
             case let id where id.hasPrefix("routine:"): store.selectSidebar(.routines); store.routineSelection = String(id.dropFirst(8))
             // `run:<thread id>`: opens a routine run from its routine's recent runs, as clicking its row does.
             case let id where id.hasPrefix("run:"):
@@ -52,6 +55,50 @@ enum DebugHooks {
             case let id where id.hasPrefix("thr_"): store.openThread(id)
             case let id where id.hasPrefix("new:"): store.startNewThread(bot: String(id.dropFirst(4)))
             default: store.selectSidebar(.bot(target))
+            }
+        }
+        on("artifacttype") { text in store.artifacts.openEditor?.debugInsert(text) }
+        on("artifactflush") { _ in store.artifacts.openEditor?.flush() }
+        on("artifactkill") { _ in store.artifacts.openEditor?.debugKillContentProcess() }
+        on("artifactchat") { state in store.artifacts.chatShown = state != "off" }
+        on("artifactconflict") { choice in
+            if choice == "keep" { store.artifacts.openEditor?.keepMine() } else { store.artifacts.openEditor?.useTheirs() }
+        }
+        on("artifactstate") { path in
+            var state: [String: Any] = [
+                "sidebar": String(describing: store.sidebarSelection),
+                "selection": store.artifacts.selection as Any,
+                "chatShown": store.artifacts.chatShown,
+                "list": store.artifacts.list.map { "\($0.id) v\($0.version) chat=\($0.chatThreadId ?? "-")" },
+            ]
+            if let editor = store.artifacts.openEditor { state["editor"] = editor.debugState() }
+            if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) {
+                try? data.write(to: URL(fileURLWithPath: path))
+            }
+        }
+        on("artifactshot") { path in
+            // external: a layer render leaves WKWebView content out, so each web view's own snapshot is drawn over it.
+            guard let window = mainWindow else { return }
+            let frameView = window.contentView?.superview ?? window.contentView
+            frameView?.layoutSubtreeIfNeeded()
+            window.displayIfNeeded()
+            CATransaction.flush()
+            writeAccessibilityTexts(of: window, to: path + ".ax.txt")
+            let webViews = allViews(in: frameView).compactMap { $0 as? WKWebView }
+            Task { @MainActor in
+                var overlays: [(CGImage, CGRect)] = []
+                for webView in webViews where !webView.isHiddenOrHasHiddenAncestor && webView.alphaValue > 0 {
+                    let configuration = WKSnapshotConfiguration()
+                    configuration.afterScreenUpdates = true
+                    guard let image = try? await webView.takeSnapshot(configuration: configuration),
+                          let picture = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
+                    overlays.append((picture, webView.convert(webView.bounds, to: nil)))
+                }
+                if let column = SidebarWidth.hostSplitView?.arrangedSubviews.first {
+                    renderSidebar(column, of: window, to: path, overlays: overlays)
+                } else {
+                    renderLayers(of: window, to: path)
+                }
             }
         }
         on("answerq") { argument in
@@ -1401,7 +1448,7 @@ enum DebugHooks {
                 try? data.write(to: URL(fileURLWithPath: path))
             }
         }
-        on("quit") { _ in NSApp.terminate(nil) }
+        on("quit") { _ in NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0) }
         on("videocompress") { value in
             for (key, list) in store.draftAttachments {
                 for attachment in list where attachment.isVideo { store.setCompress(value != "off", attachment: attachment.id, in: key) }
@@ -2013,7 +2060,7 @@ enum DebugHooks {
     /// Layer rendering draws the main window's glass sidebar as a white block over its rows. Draws the window, paints
     /// a sidebar-coloured panel over that column, then draws the sidebar's hosting view from its layers on top (Core
     /// Animation layers such as the running dot included). Writes `<path>.txt` with the column's views.
-    private static func renderSidebar(_ column: NSView, of window: NSWindow, to path: String) {
+    private static func renderSidebar(_ column: NSView, of window: NSWindow, to path: String, overlays: [(CGImage, CGRect)] = []) {
         guard let frameView = window.contentView?.superview ?? window.contentView, let root = frameView.layer else { return }
         let scale = window.backingScaleFactor
         let width = max(1, Int((frameView.bounds.width * scale).rounded())), height = max(1, Int((frameView.bounds.height * scale).rounded()))
@@ -2053,6 +2100,7 @@ enum DebugHooks {
             layer.render(in: context)
             context.restoreGState()
         }
+        for (picture, frame) in overlays { context.draw(picture, in: frame) }
         try? lines.joined(separator: "\n").write(toFile: path + ".txt", atomically: true, encoding: .utf8)
         guard let image = context.makeImage() else { return }
         // Also `<path minus .png>-sidebar.png`: the sidebar and a strip of the column beside it.
@@ -2061,6 +2109,29 @@ enum DebugHooks {
             guard let picture, let png = NSBitmapImageRep(cgImage: picture).representation(using: .png, properties: [:]) else { continue }
             try? png.write(to: URL(fileURLWithPath: file))
         }
+    }
+
+    private static func writeAccessibilityTexts(of window: NSWindow, to file: String) {
+        var lines: [String] = []
+        var visited = 0
+        let roles: Set<String> = ["AXStaticText", "AXButton", "AXTextArea", "AXTextField"]
+        func walk(_ element: Any, _ depth: Int) {
+            guard depth < 40, visited < 8000, lines.count < 600, let object = element as? NSAccessibilityProtocol else { return }
+            visited += 1
+            let role = object.accessibilityRole()?.rawValue ?? "-"
+            if roles.contains(role) {
+                let label = object.accessibilityLabel() ?? ""
+                let value = (object.accessibilityValue() as? String) ?? ""
+                if !label.isEmpty || !value.isEmpty {
+                    let frame = object.accessibilityFrame()
+                    lines.append("\(role) label=\"\(label)\" value=\"\(value.prefix(80))\" frame=\(Int(frame.minX)),\(Int(frame.minY)),\(Int(frame.width))x\(Int(frame.height))")
+                }
+            }
+            for child in object.accessibilityChildren() ?? [] { walk(child, depth + 1) }
+        }
+        walk(window, 0)
+        lines.append("visited=\(visited)")
+        try? lines.joined(separator: "\n").write(toFile: file, atomically: true, encoding: .utf8)
     }
 
     /// Draws a window from its layer tree, which works with the screen locked (glass and some effects are missing).

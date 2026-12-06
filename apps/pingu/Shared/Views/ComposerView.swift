@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 
 struct ComposerView: View {
     let mode: ComposerMode
+    var runControls = true
     var onSent: () -> Void = {}
 
     @Environment(AppStore.self) private var store
@@ -45,10 +46,15 @@ struct ComposerView: View {
         switch mode {
         case .thread: thread?.bot ?? ""
         case .new(let bot): bot
+        case .artifact(let id): store.artifacts.artifact(id)?.bot ?? PinguDefaults.chiefOfStaff
         }
     }
 
     private var bot: Bot? { store.bot(botID) }
+    private var showsRunControls: Bool {
+        if case .artifact = mode { return false }
+        return runControls
+    }
     private var isActive: Bool { thread?.status.isActive ?? false }
     private var attachments: [PendingAttachment] { store.draftAttachments[key] ?? [] }
 
@@ -63,7 +69,7 @@ struct ComposerView: View {
 
     private var placeholder: String {
         switch mode {
-        case .new: "Ask \(bot?.name ?? "the crew")…"
+        case .new, .artifact: "Ask \(bot?.name ?? "the crew")…"
         case .thread: isActive ? "Queue a follow-up…" : "Reply to \(bot?.name ?? "bot")…"
         }
     }
@@ -372,9 +378,11 @@ struct ComposerView: View {
                 VoiceBar(model: voice)
             } else {
                 attachButton
-                modelMenu
-                effortMenu
-                fastToggle
+                if showsRunControls {
+                    modelMenu
+                    effortMenu
+                    fastToggle
+                }
                 Spacer(minLength: 8)
             }
             if !voice.isActive, isActive, case .thread(let id) = mode {
@@ -604,21 +612,21 @@ struct ComposerView: View {
     private func setFast(_ fast: Bool) {
         switch mode {
         case .thread(let id): store.setFast(fast, for: id)
-        case .new: newFast = fast
+        case .new, .artifact: newFast = fast
         }
     }
 
     private func setModel(_ model: String) {
         switch mode {
         case .thread(let id): store.setModel(model, for: id)
-        case .new: newModel = model
+        case .new, .artifact: newModel = model
         }
     }
 
     private func setEffort(_ effort: String) {
         switch mode {
         case .thread(let id): store.setEffort(effort, for: id)
-        case .new: newEffort = effort
+        case .new, .artifact: newEffort = effort
         }
     }
 
@@ -676,6 +684,8 @@ struct ComposerView: View {
                 ok = await store.send(text: body, attachments: files, to: id)
             case .new(let botID):
                 ok = await store.createThread(bot: botID, text: body, model: model, effort: effort, fast: fast, attachments: files, uploadKey: mode.draftKey) != nil
+            case .artifact(let id):
+                ok = await store.sendArtifactChat(id, text: body, attachments: files, uploadKey: mode.draftKey)
             }
             sending = false
             if ok {

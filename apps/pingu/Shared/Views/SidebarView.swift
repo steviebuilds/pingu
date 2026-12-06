@@ -51,6 +51,11 @@ struct SidebarView: View {
                 .accessibilityValue(routinesUnread ? "Unread runs" : "")
                 .selectableRow(SidebarItem.routines)
                 HStack(spacing: RowLayout.spacing) {
+                    RowIcon(systemName: "doc.richtext")
+                    Text("Artifacts")
+                }
+                .selectableRow(SidebarItem.artifacts)
+                HStack(spacing: RowLayout.spacing) {
                     RowIcon(systemName: "archivebox")
                     Text("Archived")
                 }

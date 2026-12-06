@@ -14,6 +14,7 @@ enum SidebarItem: Hashable {
     case bot(String)
     case archived
     case routines
+    case artifacts
 
     /// Where the app opens: the Chief of Staff's list.
     static var home: SidebarItem { .bot(PinguDefaults.chiefOfStaff) }
@@ -34,11 +35,13 @@ struct ChatScrollTarget: Hashable {
 enum ComposerMode: Hashable {
     case thread(String)
     case new(String)
+    case artifact(String)
 
     var draftKey: String {
         switch self {
         case .thread(let id): "t:\(id)"
         case .new(let bot): "n:\(bot)"
+        case .artifact(let id): "a:\(id)"
         }
     }
 }
@@ -100,6 +103,7 @@ final class AppStore {
         didSet { scheduleCacheSave(); holdOpenThread(); refreshCommandState() }
     }
     let messages = MessageStore()
+    let artifacts = ArtifactsModel()
     var loadingThreadIDs: Set<String> = []
     /// Archived threads as last fetched (the app only lists them in the Archived destination).
     private(set) var archivedFetched: [ChatThread] = []
@@ -476,6 +480,7 @@ final class AppStore {
             }
             // On every loss of focus, not just the first: text put back after a failed send can arrive in between.
             saveDraftsNow()
+            artifacts.flushInBackground()
         }
     }
 
@@ -532,6 +537,7 @@ final class AppStore {
         archivedLoaded = false
         routines = []
         routinesLoaded = false
+        artifacts.reset()
         routinesError = nil
         routinesUnsupported = false
         routineSelection = nil
@@ -2016,6 +2022,10 @@ final class AppStore {
         case .accountsLogins(let logins):
             loginsVersion += 1
             setLogins(logins)
+        case .artifactUpdated(let artifact):
+            artifacts.apply(artifact)
+        case .artifactDeleted(let id):
+            artifacts.remove(id)
         case .other:
             break
         }
@@ -2804,6 +2814,29 @@ final class AppStore {
         } catch {
             showSendFailure("Couldn't start thread", error)
             return nil
+        }
+    }
+
+    func sendArtifactChat(_ artifactID: String, text: String, attachments: [PendingAttachment], uploadKey: String? = nil) async -> Bool {
+        if let threadID = artifacts.artifact(artifactID)?.chatThreadId {
+            return await send(text: text, attachments: attachments, to: threadID)
+        }
+        do {
+            let reply = try await api.artifactChat(artifactID, text: text, attachments: try await payloads(attachments, key: uploadKey ?? "a:\(artifactID)", api: api))
+            for note in attachments { if let file = note.localFile { try? FileManager.default.removeItem(at: file) } }
+            sentVideos(attachments)
+            let threadID = reply.thread.id
+            if threads[threadID] == nil { applyThread(reply.thread) }
+            if messages[threadID] == nil { messages[threadID] = [] }
+            if let message = reply.message { upsertMessage(message, completed: false) }
+            markRecent(threadID)
+            artifacts.chatStarted(artifactID, threadID: threadID)
+            updateBadge()
+            Task { await loadThread(threadID) }
+            return true
+        } catch {
+            showSendFailure("Couldn't send", error)
+            return false
         }
     }
 
