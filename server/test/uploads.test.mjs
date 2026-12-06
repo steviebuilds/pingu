@@ -4,7 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { buildPrompt } from '../runner.mjs';
 import { Uploads } from '../uploads.mjs';
 import { probeVideo } from '../video.mjs';
@@ -28,6 +28,8 @@ const clip = join(clipDir, 'clip.mp4');
 if (haveFfmpeg) {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10', '-f', 'lavfi', '-i', 'sine=frequency=440', '-t', '3', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', clip]);
 }
+
+after(() => rmSync(clipDir, { recursive: true, force: true }));
 
 async function withServer(fn, overrides = {}) {
   const s = await startServer({ ...overrides, config: { minFreeDiskBytes: 0, ...overrides.config } });
