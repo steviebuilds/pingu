@@ -758,7 +758,7 @@ export function createPingu(config) {
         try {
           message = await addUserMessage(thread.id, { text, attachments, source: OWNER_SOURCE });
         } catch (error) {
-          if (created) runner.removeThread(thread.id);
+          if (created && !store.countUserMessages(thread.id)) runner.removeThread(thread.id);
           throw error;
         }
         runner.enqueue(thread.id);
