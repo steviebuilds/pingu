@@ -52,10 +52,12 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 
 | Key | Default | Notes |
 |---|---|---|
-| `PINGU_MAX_RUNS` | `4` | Bot runs at once. Size it to the host: each run is a Node process of a few hundred MB, plus whatever it builds. |
-| `PINGU_MAX_RUNS_PER_BOT` | `3` | |
+| `PINGU_MAX_RUNS` | `6` | Bot runs at once. Size it to the host: each run is a Node process of a few hundred MB, plus whatever it builds. |
+| `PINGU_MAX_RUNS_PER_BOT` | `4` | |
 | `PINGU_RESERVED_BOTS` | the lead bot | Always get a free slot. |
-| `PINGU_MIN_AVAILABLE_MB` | `1536` | New runs wait below this much free memory. |
+| `PINGU_MIN_AVAILABLE_MB` | `1536` | New runs wait below this much free memory: the lower of the host's `MemAvailable` and the server's cgroup headroom (`memory.max` − `memory.current` + `inactive_file`). |
+| `PINGU_MEM_CGROUP` | the server's own cgroup | cgroup v2 directory whose headroom the memory check reads; empty turns the cgroup check off. |
+| `PINGU_RUN_MEM_MB` | `500` | Memory counted for each run started in the same pass, before it has allocated. |
 | `PINGU_RUN_TIMEOUT_MS` | two hours | |
 | `PINGU_LIVE_INPUT` | `1` | Messages sent mid-run go into the running bot. |
 | `PINGU_RESUME_INTERRUPTED` | `1` | Continue runs a restart cut off. |
