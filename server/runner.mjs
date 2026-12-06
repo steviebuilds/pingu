@@ -40,7 +40,7 @@ import { continueText, describe, externalProgressAt, giveUpText, newWatch, obser
 import { routineEntry } from './routines.mjs';
 import { publicThread } from './store.mjs';
 import { NEEDS_OWNER_PATTERN, OWNER_SOURCE, isChildThread, isInRoutines, isNeedsOwnerLine } from './thread-rules.mjs';
-import { voiceLine } from './voice.mjs';
+import { formatDuration, voiceLine } from './voice.mjs';
 
 const DEFAULT_BATCH_BOTS = [DEFAULT_LEAD_BOT];
 // How often one chain of interrupted runs is continued automatically; the next interruption leaves the thread failed.
@@ -1831,12 +1831,43 @@ function windowTextBlock(file, owner) {
   }
 }
 
+const isVideo = (f) => /^video\//i.test(f.mime ?? '') && !f.voice;
+
+function megabytes(bytes) {
+  if (bytes >= 10 * 1048576) return `${Math.round(bytes / 1048576)} MB`;
+  if (bytes >= 1048576) return `${(bytes / 1048576).toFixed(1)} MB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+function attachmentLine(f) {
+  if (!isVideo(f)) return `- ${f.path} (${f.mime || 'unknown type'})`;
+  const v = f.video ?? {};
+  const facts = [
+    f.mime,
+    Number.isFinite(f.size) ? megabytes(f.size) : null,
+    Number.isFinite(v.durationSec) ? formatDuration(v.durationSec) : null,
+    v.width && v.height ? `${v.width}×${v.height}` : null,
+    v.original === false ? 'compressed copy for watching and transcribing' : 'original file as sent',
+  ];
+  return `- ${f.path} (${facts.filter(Boolean).join(', ')})`;
+}
+
+function videosNote(videos) {
+  if (!videos.length) return '';
+  const base = 'Videos: use ffmpeg/ffprobe to look at frames or pull the audio';
+  const posters = videos.filter((f) => f.video?.posterUrl).map((f) => `${f.path}-poster.jpg`);
+  if (!posters.length) return `${base}.`;
+  return `${base}; the poster${posters.length === 1 ? ' is' : 's are'} ${posters.join(', ')}.`;
+}
+
 export function buildPrompt(message, held = [], reactions = '', { owner = DEFAULT_OWNER_NAME, host = osHostname() } = {}) {
   const files = message.meta.attachments ?? [];
   const voice = files.filter((f) => f.voice);
   const blocks = new Map(files.filter(isWindowText).map((f) => [f, windowTextBlock(f, owner)]).filter(([, block]) => block));
   const others = files.filter((f) => !f.voice && !blocks.has(f));
-  const list = others.map((f) => `- ${f.path} (${f.mime || 'unknown type'})`).join('\n');
+  const lines = others.map(attachmentLine);
+  const videoNote = videosNote(others.filter(isVideo));
+  const list = [...lines, ...(videoNote ? [videoNote] : [])].join('\n');
   const parts = [message.text.trim() && message.text, ...voice.map((f) => `${voiceLine(f.voice)}\n- ${f.path} (${f.mime || 'unknown type'})`)];
   if (list) parts.push(`Attachments (saved on ${host}; open them with the Read tool, images included):\n${list}`);
   parts.push(...blocks.values());

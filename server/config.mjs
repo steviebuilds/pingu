@@ -217,5 +217,9 @@ export function loadConfig(env = process.env) {
     transcribeTimeoutMs: Number(get('PINGU_TRANSCRIBE_TIMEOUT_MS', 120_000)),
     voiceLevelCmd: get('PINGU_VOICE_LEVEL_CMD', join(ENGINE_DIR, 'scripts', 'asr', 'level.sh')),
     badgeDelayMs: Number(get('PINGU_BADGE_DELAY_MS', 2000)),
+    ffmpegBin: get('PINGU_FFMPEG', 'ffmpeg'),
+    ffprobeBin: get('PINGU_FFPROBE', 'ffprobe'),
+    maxUploadBytes: ((n) => (Number.isSafeInteger(n) && n > 0 ? n : 4 * 1024 ** 3))(Number(get('PINGU_MAX_UPLOAD_BYTES', 4 * 1024 ** 3))),
+    minFreeDiskBytes: ((n) => (Number.isFinite(n) && n >= 0 ? n : 5 * 1024 ** 3))(Number(get('PINGU_MIN_FREE_DISK_BYTES', 5 * 1024 ** 3))),
   };
 }

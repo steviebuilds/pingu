@@ -1,6 +1,6 @@
 // HTTP API (see API.md): routes, Tailscale/localhost auth and the SSE event stream.
 import { EventEmitter } from 'node:events';
-import { createReadStream, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { hostname } from 'node:os';
 import { pipeline } from 'node:stream';
@@ -14,6 +14,8 @@ import { QID_RE, answerLines } from './questions.mjs';
 import { Runner, botDefaults, isAlarm, isChildThread, memAvailableMb, newSessionId } from './runner.mjs';
 import { MAX_OWNER_REACTIONS, Store, publicThread } from './store.mjs';
 import { Titler, titleFrom } from './titles.mjs';
+import { DEFAULT_MAX_UPLOAD_BYTES, DEFAULT_MIN_FREE_BYTES, Uploads, UploadError, sha256File } from './uploads.mjs';
+import { makePoster, probeVideo } from './video.mjs';
 import { OWNER_SOURCE } from './thread-rules.mjs';
 import { questionsList, watchSummary } from './watch.mjs';
 import { Voice, formatDuration, hasVoice, parseVoice } from './voice.mjs';
@@ -29,11 +31,15 @@ const MIME = /^[\w.+-]+\/[\w.+-]+(;[ \w=.+"-]+)?$/;
 const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 
 class HttpError extends Error {
-  constructor(status, message) {
+  constructor(status, message, body) {
     super(message);
     this.status = status;
+    this.body = body;
   }
 }
+
+const UPLOAD_SWEEP_MS = 60 * 60 * 1000;
+const finitePositive = (value) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined);
 
 // Requests through Tailscale Serve carry Tailscale-User-Login (user devices) or at least proxy
 // headers (tagged devices); only allowed logins get in. Plain localhost requests are local scripts.
@@ -248,10 +254,10 @@ export function createPingu(config) {
 
   // Stores a user message (with attachments) and queues its run.
   // `answers` ({ qid, answer }): this message answers one question card (POST .../questions/:qid/answer).
-  const addUserMessage = (threadId, { text, attachments, source, answers, quiet, ownerAsk }) => {
+  const addUserMessage = async (threadId, { text, attachments, source, answers, quiet, ownerAsk }) => {
     if (typeof text !== 'string') throw new HttpError(400, 'text is required');
     if (!text.trim() && !attachments?.length) throw new HttpError(400, 'text is required');
-    const files = saveAttachments(threadId, attachments);
+    const files = await saveAttachments(threadId, attachments);
     if (source === OWNER_SOURCE) {
       const current = store.getThread(threadId);
       const bot = bots()[current?.bot];
@@ -316,20 +322,124 @@ export function createPingu(config) {
     }
   });
 
-  const saveAttachments = (threadId, attachments) => {
+  const uploads = new Uploads({
+    dir: join(config.stateDir, 'uploads'),
+    maxBytes: config.maxUploadBytes ?? DEFAULT_MAX_UPLOAD_BYTES,
+    minFreeBytes: config.minFreeDiskBytes ?? DEFAULT_MIN_FREE_BYTES,
+    freeBytes: config.freeDiskBytes,
+  });
+  const sweepUploads = (options) => {
+    const removed = uploads.sweep(options);
+    if (removed) console.log(`pingu: removed ${removed} stale upload${removed === 1 ? '' : 's'}`);
+    return removed;
+  };
+  sweepUploads();
+  const uploadSweep = setInterval(sweepUploads, UPLOAD_SWEEP_MS);
+  uploadSweep.unref();
+
+  const freshPath = (dir, index, safe) => {
+    let stamp = Date.now();
+    for (;;) {
+      const path = join(dir, `${stamp.toString(36)}-${index}-${safe}`);
+      if (!existsSync(path) && !existsSync(`${path}-poster.jpg`)) return path;
+      stamp++;
+    }
+  };
+
+  const moveInto = (from, to) => {
+    try {
+      renameSync(from, to);
+    } catch (error) {
+      if (error.code !== 'EXDEV') throw error;
+      copyFileSync(from, to);
+      unlinkSync(from);
+    }
+  };
+
+  const describeVideo = async (path, url, hint) => {
+    const probed = await probeVideo(path, config.ffprobeBin ?? 'ffprobe');
+    const durationSec = probed?.durationSec ?? finitePositive(hint?.durationSec);
+    const poster = await makePoster(path, `${path}-poster.jpg`, { bin: config.ffmpegBin ?? 'ffmpeg', durationSec });
+    const width = probed?.width ?? finitePositive(hint?.width);
+    const height = probed?.height ?? finitePositive(hint?.height);
+    return {
+      original: typeof hint?.original === 'boolean' ? hint.original : true,
+      ...(durationSec ? { durationSec } : {}),
+      ...(width && height ? { width, height } : {}),
+      ...(probed?.codec ? { codec: probed.codec } : {}),
+      ...(poster ? { posterUrl: `${url}-poster.jpg` } : {}),
+    };
+  };
+
+  const claimedUploads = new Set();
+
+  const saveAttachments = async (threadId, attachments) => {
     if (attachments === undefined) return [];
     if (!Array.isArray(attachments)) throw new HttpError(400, 'attachments must be an array');
-    const dir = join(config.stateDir, 'attachments', threadId);
-    return attachments.map((a, index) => {
-      if (!a || typeof a.dataBase64 !== 'string') throw new HttpError(400, 'each attachment needs name, mime and dataBase64');
-      const safe = basename(String(a.name ?? `file-${index + 1}`)).replace(/[^\w.\-]+/g, '_').slice(-100) || `file-${index + 1}`;
-      const path = join(dir, `${Date.now().toString(36)}-${index}-${safe}`);
-      mkdirSync(dir, { recursive: true });
-      writeFileSync(path, Buffer.from(a.dataBase64, 'base64'));
-      const file = { name: String(a.name ?? safe), mime: String(a.mime ?? ''), path, url: `/api/attachments/${threadId}/${basename(path)}` };
-      const parsed = parseVoice(a.voice);
-      return parsed ? { ...file, voice: { ...parsed, status: 'transcribing' } } : file;
-    });
+    const claimed = [];
+    try {
+      const items = [];
+      for (const [index, a] of attachments.entries()) {
+        if (a && typeof a.uploadId === 'string') {
+          if (claimed.includes(a.uploadId)) throw new HttpError(400, 'an upload can be attached once');
+          if (claimedUploads.has(a.uploadId)) throw new HttpError(409, 'upload is in use');
+          claimedUploads.add(a.uploadId);
+          claimed.push(a.uploadId);
+          let record;
+          try {
+            record = uploads.complete(a.uploadId);
+          } catch (error) {
+            if (error instanceof UploadError) throw new HttpError(error.status, error.message, error.body);
+            throw error;
+          }
+          const sha256 = await sha256File(uploads.partPath(record.id));
+          if (record.sha256 && record.sha256 !== sha256) {
+            uploads.discard(record.id);
+            throw new HttpError(422, 'sha256 does not match the uploaded file; the upload was deleted');
+          }
+          items.push({ index, a, upload: record, sha256, name: a.name ?? record.name, mime: a.mime ?? record.mime });
+        } else if (a && typeof a.dataBase64 === 'string') {
+          items.push({ index, a, name: a.name, mime: a.mime });
+        } else {
+          throw new HttpError(400, 'each attachment needs name, mime and dataBase64');
+        }
+      }
+      const dir = join(config.stateDir, 'attachments', threadId);
+      const stored = [];
+      for (const { index, a, upload, sha256, name, mime } of items) {
+        const safe = basename(String(name ?? `file-${index + 1}`)).replace(/[^\w.\-]+/g, '_').slice(-100) || `file-${index + 1}`;
+        mkdirSync(dir, { recursive: true });
+        const path = freshPath(dir, index, safe);
+        let size;
+        if (upload) {
+          moveInto(uploads.partPath(upload.id), path);
+          rmSync(uploads.sidecar(upload.id), { force: true });
+          size = upload.size;
+        } else {
+          const bytes = Buffer.from(a.dataBase64, 'base64');
+          writeFileSync(path, bytes);
+          size = bytes.length;
+        }
+        const url = `/api/attachments/${threadId}/${basename(path)}`;
+        const file = { name: String(name ?? safe), mime: String(mime ?? ''), path, url, size, ...(sha256 ? { sha256 } : {}) };
+        if (file.mime.toLowerCase().startsWith('video/')) file.video = await describeVideo(path, url, a.video);
+        const parsed = parseVoice(a.voice);
+        stored.push(parsed ? { ...file, voice: { ...parsed, status: 'transcribing' } } : file);
+      }
+      return stored;
+    } finally {
+      for (const id of claimed) claimedUploads.delete(id);
+    }
+  };
+
+  const uploadCall = async (fn) => {
+    try {
+      return await fn();
+    } catch (error) {
+      if (!(error instanceof UploadError)) throw error;
+      const headers = { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...(error.close ? { connection: 'close' } : {}) };
+      return new Raw(error.status, headers, JSON.stringify(error.body));
+    }
   };
 
   const checkFlag = (value, name) => {
@@ -439,6 +549,26 @@ export function createPingu(config) {
       },
     ],
     [
+      'POST',
+      /^\/api\/uploads$/,
+      ({ body }) => uploadCall(() => [201, uploads.create(body)]),
+    ],
+    [
+      'PUT',
+      /^\/api\/uploads\/([\w-]+)$/,
+      ({ params, req }) => uploadCall(async () => [200, await uploads.append(params[0], req)]),
+    ],
+    ['GET', /^\/api\/uploads\/([\w-]+)$/, ({ params }) => uploadCall(() => uploads.status(params[0]))],
+    [
+      'DELETE',
+      /^\/api\/uploads\/([\w-]+)$/,
+      ({ params }) =>
+        uploadCall(() => {
+          uploads.remove(params[0]);
+          return { ok: true };
+        }),
+    ],
+    [
       'GET',
       /^\/api\/attachments\/([\w-]+)\/([^/]+)$/,
       ({ params, req }) => {
@@ -487,12 +617,12 @@ export function createPingu(config) {
     [
       'POST',
       /^\/api\/threads$/,
-      ({ body }) => {
+      async ({ body }) => {
         const { readOnly, ephemeral, routine, ...rest } = body; // run options for POST /api/runs only
         const thread = createThread({ ...rest, source: OWNER_SOURCE });
         let message;
         try {
-          message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
+          message = await addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
         } catch (error) {
           runner.removeThread(thread.id);
           throw error;
@@ -555,9 +685,9 @@ export function createPingu(config) {
     [
       'POST',
       /^\/api\/threads\/([\w-]+)\/messages$/,
-      ({ params, body }) => {
+      async ({ params, body }) => {
         getThread(params[0]);
-        const message = addUserMessage(params[0], { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
+        const message = await addUserMessage(params[0], { text: body.text, attachments: body.attachments, source: OWNER_SOURCE });
         runner.enqueue(params[0]);
         return [201, message];
       },
@@ -618,7 +748,7 @@ export function createPingu(config) {
     [
       'POST',
       /^\/api\/threads\/([\w-]+)\/questions\/([^/]+)\/answer$/,
-      ({ params, body }) => {
+      async ({ params, body }) => {
         const thread = getThread(params[0]);
         const card = liveCard(thread.id, params[1]);
         if (card.state === 'answered') throw new HttpError(409, `${card.id} is already answered`);
@@ -640,7 +770,7 @@ export function createPingu(config) {
         // "<option> — <words>", or whichever of the two there is. A voice note follows the text as in any message.
         const lead = optionText === undefined ? words : words ? `${optionText} — ${words}` : optionText;
         const answer = voiceNote ? (lead ? `${lead} + voice note` : 'Voice note') : lead;
-        const message = addUserMessage(thread.id, { text: `${card.id}: ${lead || '(voice note)'}`, attachments: voiceNote ? attachments : undefined, source: OWNER_SOURCE, answers: { qid: card.id, answer } });
+        const message = await addUserMessage(thread.id, { text: `${card.id}: ${lead || '(voice note)'}`, attachments: voiceNote ? attachments : undefined, source: OWNER_SOURCE, answers: { qid: card.id, answer } });
         runner.enqueue(thread.id);
         armSnooze();
         return [201, message];
@@ -867,7 +997,7 @@ export function createPingu(config) {
         }
         let message;
         try {
-          message = addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source, quiet: body.quiet, ownerAsk: body.steveWaiting });
+          message = await addUserMessage(thread.id, { text: body.text, attachments: body.attachments, source, quiet: body.quiet, ownerAsk: body.steveWaiting });
         } catch (error) {
           if (!body.threadId) runner.removeThread(thread.id);
           throw error;
@@ -922,7 +1052,7 @@ export function createPingu(config) {
     } catch (error) {
       if (!(error instanceof HttpError)) console.error('pingu: request failed', req.method, url.pathname, error);
       else if (url.pathname.startsWith('/api/devices') || url.pathname.startsWith('/api/presence')) console.log(`pingu: ${req.method} ${url.pathname.slice(0, 13)} rejected: ${error.status} ${error.message}`);
-      send(error.status ?? 500, { error: error instanceof HttpError ? error.message : 'internal error' });
+      send(error.status ?? 500, error instanceof HttpError ? (error.body ?? { error: error.message }) : { error: 'internal error' });
     }
   });
   server.requestTimeout = 0; // /api/runs with wait can take hours (localhost only)
@@ -969,6 +1099,8 @@ export function createPingu(config) {
     runner,
     titler,
     voice,
+    uploads,
+    sweepUploads,
     bus,
     notifier,
     listen(port = config.port, host = config.host) {
@@ -978,6 +1110,7 @@ export function createPingu(config) {
       closed = true;
       clearTimeout(snoozeTimer);
       clearInterval(ping);
+      clearInterval(uploadSweep);
       runner.shutdown();
       titler.shutdown();
       loginAlerts.shutdown();

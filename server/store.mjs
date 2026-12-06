@@ -7,6 +7,7 @@ import { OWNER_SOURCE, countsCards } from './thread-rules.mjs';
 
 export const newId = (prefix) => `${prefix}_${Date.now().toString(36)}${randomBytes(5).toString('hex')}`;
 const now = () => new Date().toISOString();
+const POSTER_SUFFIX = '-poster.jpg';
 const BOOLS = ['unread', 'needsYou', 'archived', 'pinned', 'fast', 'steveWaiting', 'readOnly', 'ephemeral', 'promoted', 'modelPinned'];
 const PUBLIC = ['id', 'bot', 'title', 'model', 'effort', 'status', 'unread', 'needsYou', 'archived', 'pinned', 'source', 'parentThreadId', 'fast', 'steveWaiting', 'readOnly', 'account', 'preview', 'pendingReports', 'openQuestions', 'lastAlertAt', 'routine', 'promoted', 'promotedAt', 'createdAt', 'updatedAt'];
 const CONTEXT_COUNTED = 5;
@@ -686,7 +687,13 @@ export class Store {
     const row = this.db
       .prepare(`SELECT json_extract(a.value, '$.mime') AS mime FROM messages m, json_each(m.meta, '$.attachments') a WHERE m.threadId = ? AND json_extract(a.value, '$.path') = ? LIMIT 1`)
       .get(threadId, path);
-    return row && (row.mime ?? '');
+    if (row) return row.mime ?? '';
+    const poster = path.endsWith(POSTER_SUFFIX)
+      ? this.db
+          .prepare(`SELECT 1 AS found FROM messages m, json_each(m.meta, '$.attachments') a WHERE m.threadId = ? AND json_extract(a.value, '$.path') = ? AND json_extract(a.value, '$.video.posterUrl') IS NOT NULL LIMIT 1`)
+          .get(threadId, path.slice(0, -POSTER_SUFFIX.length))
+      : null;
+    return poster ? 'image/jpeg' : undefined;
   }
 
   // True while a voice note on the thread is still being transcribed.
