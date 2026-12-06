@@ -21,6 +21,8 @@
 # The result goes back to the thread that asked for it (PINGU_THREAD_ID, sent to PINGU_REPORT_BOT, default the lead bot), or to a new lead-bot
 # thread. Every attempt is logged in state/pingu/deploys.log (drained, drain-timeout-deployed,
 # drain-aborted, already-deployed, deployed, ...). PINGU_DEPLOY_WAIT_MIN from before this is gone.
+# The tests run with TMPDIR set to PINGU_TEST_TMPDIR (default ~/.cache/pingu-deploy-tmp), on disk, because /tmp may be
+# a small RAM-backed tmpfs.
 set -Eeuo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/lib/paths.sh"
@@ -50,7 +52,9 @@ trees() {
 }
 
 run_tests() {
-  (cd "$ENGINE/server" && node --disable-warning=ExperimentalWarning --test test/*.test.mjs) > "$STATE/deploy-tests.log" 2>&1
+  local tmp="${PINGU_TEST_TMPDIR:-$HOME/.cache/pingu-deploy-tmp}"
+  mkdir -p "$tmp"
+  (cd "$ENGINE/server" && TMPDIR="$tmp" node --disable-warning=ExperimentalWarning --test test/*.test.mjs) > "$STATE/deploy-tests.log" 2>&1
 }
 
 log_deploy() {

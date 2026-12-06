@@ -418,7 +418,7 @@ async function runTurn(items, index) {
     for (const until = Date.now() + bgFile; Date.now() < until; await sleep(50)) appendFileSync(join(dir, 'build.output'), 'still building\n');
   }
   if (wait) await sleep(wait);
-  const gate = prompt.match(/GATE:(\S+)/)?.[1];
+  const gate = prompt.replace(/^Report from [^\n]*\n/gm, '').match(/GATE:(\S+)/)?.[1];
   while (gate && !existsSync(gate)) await sleep(10);
   if (prompt.includes('DIE_MIDTURN')) process.exit(2);
   if (prompt.includes('BGTASK')) out({ type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'bg1', task_type: bgTypeOf(prompt, 'local_bash') }] });
