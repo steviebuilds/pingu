@@ -244,7 +244,8 @@ describe('upload claims and dropped connections', () => {
       const req = request(`${s.url}/api/uploads/${id}`, { method: 'PUT', headers: { 'upload-offset': String(offset), 'content-length': '1000', 'content-type': 'application/octet-stream' } });
       req.on('error', () => {});
       req.on('close', resolve);
-      req.write(Buffer.alloc(100), () => {
+      req.write(Buffer.alloc(100), async () => {
+        await waitFor(() => s.pingu.uploads.claimed(id), { message: 'the server to take the chunk' });
         if (destroy) req.destroy();
       });
     });
