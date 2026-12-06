@@ -168,6 +168,24 @@ describe('a run that starts background tasks stays open for them', () => {
     });
   });
 
+  test('a held card with a final NO_REPLY keeps a routine thread, flags it and pushes the card title', async () => {
+    await withServer({}, async (s) => {
+      const ended = [];
+      s.pingu.bus.on('run.ended', (e) => ended.push(e));
+      const block = '```question\n{"id": "Q903", "title": "Ship the builder output?", "options": [{"text": "Yes, ship it"}, {"text": "No, hold it"}]}\n```';
+      const id = (await s.api('POST', '/api/runs', { bot: 'brief', text: `BG_WAIT:600 BG_REPLY:NO_REPLY SAY:Started.\n\n${block}`, source: 'schedule' })).body.threadId;
+      await waitFor(() => ended.find((e) => e.threadId === id), { message: 'the run ended' });
+      const thread = s.pingu.store.getThread(id);
+      assert.ok(thread, 'the thread survives');
+      assert.equal(thread.needsYou, true);
+      assert.equal(thread.openQuestions, 1);
+      const outcome = ended.find((e) => e.threadId === id).outcome;
+      assert.equal(outcome.noReply, false);
+      assert.equal(outcome.reply, 'Ship the builder output?');
+      assert.equal(s.pingu.store.getMessages(id).filter((m) => m.meta.questions).length, 1);
+    });
+  });
+
   test('a --wait caller gets the notification turn\'s reply', async () => {
     await withServer({}, async (s) => {
       const out = await s.api('POST', '/api/runs', { bot: 'brief', text: 'BG_WAIT:300 BG_REPLY:the_real_answer SAY:WAITING', source: 'schedule', wait: true });

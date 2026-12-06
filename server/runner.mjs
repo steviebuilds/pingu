@@ -820,7 +820,7 @@ export class Runner {
       const session = live
         ? {
             bgTasks: 0, bgAgents: 0, bgAgentNames: [], agentKill: false, bgWait: null, bgIdle: false, bgHeld: null, bgIdleTimer: null, accepting: true, ended: false, deferring: false, crashed: null, rotate: null, last: null, watchdog: false, idleTimer: null,
-            pendingResult: null, pendingEntries: [], heldReplies: [], carded: new Set(), turn: [], cost: 0, turnStarted: Date.now(), deadline,
+            pendingResult: null, pendingEntries: [], heldReplies: [], carded: new Map(), turn: [], cost: 0, turnStarted: Date.now(), deadline,
             sourceClass: sourceClass(batch[0]),
             queue: batch.map((m) => ({ message: m, uuid: randomUUID(), live: false })),
           }
@@ -1307,7 +1307,7 @@ export class Runner {
     const meta = { ...(this.store.getMessage(last.id)?.meta ?? {}), questions: asked.questions, body: stripNeedsOwner(asked.body).text };
     const message = this.store.updateMessage(last.id, { text: stripNeedsOwner(asked.text).text, meta });
     if (!message) return;
-    session.carded.add(last.id);
+    session.carded.set(last.id, asked.questions.map((q) => q.id));
     const reopened = this.store.registerQuestions(threadId, asked.questions.map((q) => q.id));
     this.bus.emit('message.updated', message);
     this.emitQuestionMessages(threadId, reopened, message.id);
@@ -1531,7 +1531,8 @@ export class Runner {
     } catch (error) {
       log(`reply-check: ${threadId} not checked: ${error.message}`);
     }
-    const carded = this.active.get(threadId)?.session?.carded ?? new Set();
+    const carded = this.active.get(threadId)?.session?.carded ?? new Map();
+    const heldOpenIds = (isChildThread(thread) || thread.ephemeral) ? [] : [...new Set([...carded.values()].flat())].filter((qid) => this.store.questionState(threadId, qid)?.state === 'open');
     const child = isChildThread(thread) || thread.ephemeral;
     const scripted = consumed.some((m) => ['heartbeat', 'schedule'].includes(m.meta?.source) && !m.meta.quiet);
     const alarm = !child && isAlarm(thread) && (this.store.countUserMessages(threadId) === 1 || scripted);
@@ -1546,7 +1547,7 @@ export class Runner {
       delete reply.flaggedBy;
     }
     if (alarm && !resolved && !reply.needsYou) Object.assign(reply, { needsYou: true, flaggedBy: 'alarm' });
-    if (reply.noReply && !alarm && !held && thread.source !== OWNER_SOURCE && this.store.countUserMessages(threadId) === 1) {
+    if (reply.noReply && !alarm && !held && !heldOpenIds.length && thread.source !== OWNER_SOURCE && this.store.countUserMessages(threadId) === 1) {
       this.removeThread(threadId);
       log(`run ${threadId} replied NO_REPLY; thread deleted`);
       return { ok: true, reply: 'NO_REPLY', deleted: true };
@@ -1556,7 +1557,7 @@ export class Runner {
     let message;
     let reopened = [];
     if (reply.noReply) {
-      if (stream.last && this.store.deleteMessage(stream.last.id)) this.bus.emit('message.deleted', { threadId, id: stream.last.id });
+      if (stream.last && !carded.has(stream.last.id) && this.store.deleteMessage(stream.last.id)) this.bus.emit('message.deleted', { threadId, id: stream.last.id });
       const drains = consumed.filter((m) => m.meta.source === 'drain');
       if (drains.length && !consumed.some((m) => m.meta.source === OWNER_SOURCE)) {
         const ids = [...drains.flatMap((m) => [m.id, ...(m.meta.cleanupIds ?? [])]), ...stream.activityIds, ...stream.assistantIds];
@@ -1571,7 +1572,8 @@ export class Runner {
       if (reply.needsYou && !child) meta = { ...meta, flaggedBy: reply.flaggedBy };
       if (reply.questions && !child) {
         meta = { ...meta, questions: reply.questions, body: reply.body };
-        if (!(stream.last && carded.has(stream.last.id))) reopened = this.store.registerQuestions(threadId, reply.questions.map((q) => q.id));
+        const done = new Set(carded.get(stream.last?.id) ?? []);
+        reopened = this.store.registerQuestions(threadId, reply.questions.map((q) => q.id).filter((qid) => !done.has(qid)));
       }
       // The stream's message may be gone (its block was a bare NO_REPLY but the final reply isn't): store it anew.
       if (stream.last) message = this.store.updateMessage(stream.last.id, { text: reply.text, meta });
@@ -1589,14 +1591,15 @@ export class Runner {
     if (reply.noReply || (message && reply.text)) this.dropRejected(threadId, stream, reply.noReply);
     // Older cards of a question that was answered and is asked again are open again.
     this.emitQuestionMessages(threadId, reopened, message?.id);
-    const heldOpen = !child && carded.size > 0 && this.store.openQuestionCount(threadId) > 0;
+    const heldOpen = heldOpenIds.length > 0;
     const keepFlag = !child && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
     const unarchive = quietOnly && reply.needsYou && thread.archived;
     this.store.updateThread(threadId, (reply.noReply && !alarm && !heldOpen) || child ? { status: idle } : { status: idle, unread: true, needsYou: reply.needsYou || keepFlag || heldOpen, ...(unarchive ? { archived: false } : {}) });
     log(`run ${threadId} done (${meta.account}, ${Math.round((meta.durationMs ?? 0) / 1000)}s, $${(meta.costUsd ?? 0).toFixed(3)})`);
-    const noReply = reply.noReply && !alarm;
+    const noReply = reply.noReply && !alarm && !heldOpen;
+    const heldTitle = heldOpen && reply.noReply ? this.store.getMessages(threadId).flatMap((m) => m.meta?.questions ?? []).find((q) => q.id === heldOpenIds[0])?.title : undefined;
     // `quiet`: nothing from this turn may push (the thread may still be flagged by an earlier push, which isn't news).
-    return { ok: !reply.text.startsWith('FAILED:'), reply: reply.noReply && alarm ? '' : reply.text, raw: reply.raw ?? raw, noReply, finished: true, ...(quietOnly && !reply.needsYou ? { quiet: true } : {}) };
+    return { ok: !reply.text.startsWith('FAILED:'), reply: heldTitle ?? (reply.noReply && alarm ? '' : reply.text), raw: reply.raw ?? raw, noReply, finished: true, ...(quietOnly && !reply.needsYou ? { quiet: true } : {}) };
   }
 
   dropRejected(threadId, stream, noReply) {
