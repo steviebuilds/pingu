@@ -10,6 +10,7 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 ### Added
 
+- **Big attachments (server 2.1.0):** chunked, resumable uploads (`POST/PUT/GET/DELETE /api/uploads`, 8 MiB chunks, 4 GiB limit, a 24 h sweep and a free-disk guard) that a message refers to with `{ uploadId }`. Video attachments get `ffprobe` facts and a poster frame, every stored attachment gets `size`, and the bot is told a video's size, length, dimensions and whether it is the original file.
 - **Watch-face button:** a WidgetKit accessory widget (circular, corner, inline and rectangular, so the Smart Stack too). One tap opens the watch app on New chat with recording running (`pingu://new-chat?record=1`). A take already recording in a thread is never moved or dropped.
 
 ## 0.1.0 - 2026-12-01

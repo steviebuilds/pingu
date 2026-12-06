@@ -78,7 +78,11 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 | GET | `/api/bots` | | `Bot[]` |
 | PATCH | `/api/bots/:id` | `{ name?, emoji?, avatar? }`, at least one (see Bot profile) | `Bot` |
 | GET | `/api/bots/:id/avatar` | optional `?v=<avatarVersion>` | the image bytes (see Bot profile) |
-| GET | `/api/attachments/:threadId/:file` | optional `Range: bytes=a-b` | the stored file's bytes (see Voice notes) |
+| GET | `/api/attachments/:threadId/:file` | optional `Range: bytes=a-b` | the stored file's bytes (see Voice notes); a video's `<file>-poster.jpg` as `image/jpeg` (server 2.1.0) |
+| POST | `/api/uploads` | `{ name, mime, size, sha256? }` (server 2.1.0) | `201` + `{ id, name, mime, size, received: 0, chunkBytes }`; 400, 413 or 507 (see Chunked uploads and video) |
+| PUT | `/api/uploads/:id` | header `Upload-Offset: <n>`, raw bytes as `application/octet-stream`, at most `chunkBytes` | `{ id, size, received }`; 409 `{ id, size, received }` on a wrong offset; 400, 404 or 413 |
+| GET | `/api/uploads/:id` | | `{ id, name, mime, size, received }`; 404 once used or expired |
+| DELETE | `/api/uploads/:id` | | `{ ok: true }` |
 | POST | `/api/voice/warm` | no body | `{ ok: true }` at once (see Voice notes) |
 | GET | `/api/accounts/logins` | | `{ logins: [Login] }`; also `POST /api/accounts/:name/login`, `…/login/code`, `DELETE …/login` and the local-only `POST /api/accounts/probe` (see Dead and expiring Claude logins) |
 | GET | `/api/models` | | `{ models: [{id,label}], efforts: ["low","medium","high","xhigh","max"] }` |
@@ -113,7 +117,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 
 **Sonnet to the bot's default (server 1.34.0).** A message from the owner (`POST /api/threads/:id/messages`, a question answer, or `/api/runs` with source `steve`) into a thread whose model is a Sonnet one first switches the thread to its bot's default model and effort from `bots.json`, so that turn and later ones run on it; a `thread.updated` follows. A model the owner picked (`PATCH` with a `model` that differs from the thread's current one (repeating the current model pins nothing, server 1.35.1), or `model` on `POST /api/threads` or on `/api/runs` with source `steve`) is pinned and never switched; a bot's `/api/runs` to an existing thread with an explicit `model` clears the pin. Bot, schedule and heartbeat runs never switch a thread.
 
-`attachments`: `[{ name, mime, dataBase64, voice? }]`. Saved under `state/attachments/<threadId>/`;
+`attachments`: `[{ name, mime, dataBase64, voice?, video? }]`, or `{ uploadId, name?, mime?, voice?, video? }` for a file sent through a chunked upload (server 2.1.0, see Chunked uploads and video). Saved under `state/attachments/<threadId>/`;
 the prompt lists their paths so the bot can read them (images included). Every stored attachment
 in `meta.attachments` also has `url`: `/api/attachments/<threadId>/<storedFileName>`, which the apps can
 fetch (same auth as the other routes). `voice` marks a voice note, see Voice notes.
@@ -232,6 +236,50 @@ Apps should expect `title` to change once shortly after creation. Settings in `p
 `PINGU_GENERATE_TITLES=0` turns it off, `PINGU_TITLE_MODEL` (default `claude-haiku-5-5`),
 `PINGU_TITLE_TIMEOUT_MS` (default 20000). Where a title came from is stored in an internal
 `titleSource` column (`explicit`, `auto`, `generated`, `renamed`) and is not part of `Thread`.
+
+## Chunked uploads and video (server 2.1.0)
+
+JSON bodies stay capped at 40 MB, so a big file (a phone video) goes up in pieces first and the message then refers to it. This works for any attachment, not only video. Uploads live in `state/uploads/` as `<id>.part` plus a small `<id>.json`, so an upload survives a server restart, and one nobody used is deleted 24 hours after its last chunk (a sweep at start-up and then hourly).
+
+**The four routes** (same auth as the other `/api` routes):
+
+1. `POST /api/uploads`, JSON `{ name, mime, size, sha256? }`. `size` is in bytes; `sha256` is the whole file's lowercase hex digest, optional. Answers `201 { id, name, mime, size, received: 0, chunkBytes }`; `chunkBytes` is 8388608 (8 MiB). 400 when `size` is missing, not a positive whole number, or `sha256` is not 64 lowercase hex characters. 413 when `size` is above `PINGU_MAX_UPLOAD_BYTES` (default 4 GiB). 507 `{ error }` when free disk on the state volume would fall under `PINGU_MIN_FREE_DISK_BYTES` (default 5 GiB) after the upload.
+2. `PUT /api/uploads/:id` with `Upload-Offset: <n>` and `Content-Type: application/octet-stream`; the body is the raw bytes (no JSON, no base64), at most `chunkBytes`. It is streamed to disk and appended at `n`. Answers `200 { id, size, received }`. When `n` is not the current `received`, `409 { id, size, received, error }` and nothing is written; the client resumes from `received`. 400 for a chunk that would pass `size`, an empty chunk, or a missing or malformed `Upload-Offset`. 413 for a chunk over `chunkBytes` (the connection is closed after the answer). 404 for an unknown, used or expired id. A chunk that breaks off half way is dropped: `received` only moves once the whole chunk is on disk.
+3. `GET /api/uploads/:id` answers `{ id, name, mime, size, received }`, for resuming after a dropped connection. 404 once the upload is used or expired.
+4. `DELETE /api/uploads/:id` answers `{ ok: true }` (the app cancelling a send).
+
+**Using an upload in a message.** Anywhere `attachments` is accepted (`POST /api/threads`, `POST /api/threads/:id/messages`, and a bot's `POST /api/runs`), an item may be `{ uploadId, name?, mime?, video? }` instead of `{ name, mime, dataBase64 }`; `name` and `mime` default to the upload's.
+
+- The upload must be complete (`received == size`), else `409 { error: "upload incomplete", uploadId, received, size }`, and the upload stays usable.
+- If `sha256` was given when the upload was created, the server checks the finished file at this point (streaming, never in memory). A mismatch is `422` and the upload is deleted.
+- The file is moved (renamed, not copied) into `state/attachments/<threadId>/` like any attachment and the upload id is spent: later use of it is `404`. Every refusal is decided before the first file moves, so a refused send leaves its uploads in place.
+- `video` (optional, from the app): `{ original: true|false, durationSec?, width?, height? }`. `original: true` means the bytes are exactly the file the owner picked; `false` means the app compressed it. Without the flag the server records `original: true`. The app's `durationSec`, `width` and `height` are used only when `ffprobe` fails.
+
+**Video attachments.** For every stored attachment whose mime starts with `video/` (uploaded or `dataBase64`) the server runs `ffprobe` (15 s limit) and makes a poster frame with `ffmpeg` (30 s limit; JPEG, 640 px on the long side, the frame at 1 s, or the first frame of a clip of 1 s or less), before the message is saved. A probe or poster failure never fails the send; those fields are just missing. `PINGU_FFPROBE` and `PINGU_FFMPEG` name the binaries (default `ffprobe` and `ffmpeg` on the server's PATH).
+
+A stored attachment in `meta.attachments[i]` now carries:
+
+```json
+{ "name": "IMG_0420.MOV", "mime": "video/quicktime", "path": "/…/state/attachments/<threadId>/<file>",
+  "url": "/api/attachments/<threadId>/<file>", "size": 312456789, "sha256": "…",
+  "video": { "original": true, "durationSec": 151.4, "width": 1920, "height": 1080, "codec": "hevc",
+             "posterUrl": "/api/attachments/<threadId>/<file>-poster.jpg" } }
+```
+
+- **`size`**: bytes, set on every stored attachment from 2.1.0.
+- **`sha256`**: set when the server knows it (always for uploads).
+- **`video`**: only on video attachments. `original` is always there; `durationSec`, `width` and `height` (the displayed size, after rotation), `codec` and `posterUrl` are there when the probe or poster worked.
+
+The poster is the file `<stored file>-poster.jpg` next to the video, served by `GET /api/attachments/:threadId/:file` as `image/jpeg` for as long as the video attachment's message exists. `Range` works on both, so AVPlayer can stream `url` directly.
+
+**What the bot sees.** A video line in the prompt's Attachments list reads, with sizes in MB (MiB, rounded; one decimal under 10 MB, KB under 1 MB):
+
+```
+- /…/state/attachments/<threadId>/<file> (video/quicktime, 298 MB, 2:31, 1920×1080, original file as sent)
+- /…/state/attachments/<threadId>/<file> (video/mp4, 21 MB, 2:31, 1280×720, compressed copy for watching and transcribing)
+```
+
+followed once by `Videos: use ffmpeg/ffprobe to look at frames or pull the audio; the poster is <path>-poster.jpg.` (with several videos, `the posters are` and each path). Facts the server does not have are left out of the parentheses. Other attachments keep the one-line form.
 
 ## Bot profile (rename, emoji, avatar)
 
@@ -1055,7 +1103,7 @@ Things the contract above leaves open, as built in `server/`:
   `scripts/deploy-server.sh` uses it like this: it pauses for the cap plus 2 minutes, waits until no thread has `status: "running"` for up to `PINGU_DRAIN_MAX_MIN` minutes (default 10), moves the pause to 10 minutes from now for its final checks, restarts the server and resumes. A pause request is treated as held from the moment it is sent, so one that timed out but took effect is still lifted; every exit that does not restart resumes. When runs are still active at the cap, `PINGU_DRAIN_TIMEOUT_ACTION` decides: `deploy` (default) restarts anyway and the report lists the interrupted threads (id, bot, title; the new server continues them, see Restarts); `abort` resumes and restarts nothing. The deploy is skipped as "already deployed" when the commit is the last good one, the systemd unit is unchanged and the server is healthy (`--force` deploys anyway). `deploys.log` gets `drained`, `drain-timeout-deployed`, `drain-aborted` or `already-deployed` before the final `deployed`. `PINGU_DEPLOY_WAIT_MIN` is gone; `PINGU_DRAIN_MAX_MIN` replaces it.
 - **Several assistant messages per run:** text the bot writes before a tool call becomes its own assistant message, followed by `activity` messages. The last assistant message is the reply. `message.completed` can arrive twice for the final message: once when its text block ends, and again with the final text (`NEEDS_OWNER` stripped) and `meta.durationMs`/`meta.costUsd`. Apps should upsert by message id.
 - **Live text:** `GET /api/threads/:id` during a run returns the streamed-so-far text of the message being written.
-- **User message meta:** `{ source, answers?: "<qid>" (server 1.18.0, on the message the answer endpoint stores), attachments?: [{ name, mime, path, url, voice? }] }` (`url` from 1.9.0; `voice` only on voice notes, see Voice notes). `source` is `steve`, `schedule`, `heartbeat`, `bot:<id>` or `drain`; reports add `from` and `childThreadId`; `drain` adds `reports` (the number of held reports, for apps to label the batch). The server's own continuation after a restart (see Restarts) adds `autoContinue` (1 or 2).
+- **User message meta:** `{ source, answers?: "<qid>" (server 1.18.0, on the message the answer endpoint stores), attachments?: [{ name, mime, path, url, size, sha256?, voice?, video? }] }` (`url` from 1.9.0; `voice` only on voice notes, see Voice notes; `size`, `sha256` and `video` from 2.1.0, see Chunked uploads and video). `source` is `steve`, `schedule`, `heartbeat`, `bot:<id>` or `drain`; reports add `from` and `childThreadId`; `drain` adds `reports` (the number of held reports, for apps to label the batch). The server's own continuation after a restart (see Restarts) adds `autoContinue` (1 or 2).
 - **needsYou:** applies to every thread. Each finished reply sets it from the rules above, so a later reply without a question clears it (unless question cards are still open, see Question cards). A message from the owner (`source: "steve"`) clears it along with `unread`, since that's what the thread was waiting for (it stays on while cards are open); opening a thread clears only `unread`, and Resolve (PATCH `needsYou: false`) clears it without replying. Failed runs (errors, timeouts, no usable account) set `status: "failed"`, `needsYou` and `unread`, and add an `error` message.
 - **NO_REPLY:** the thread is deleted only when that run was its only exchange. In any thread that is kept (a longer one, or one the owner started) the reply is never stored or shown: the empty assistant message the stream opened is removed and `message.deleted` `{ threadId, id }` is sent (`message.completed` is not sent for it), the preview stays on the last real message, and `unread`/`needsYou` stay as they were. No push. Apps also hide old stored assistant messages whose text is exactly `NO_REPLY`.
 - **Live delivery bookkeeping:** each stdin line carries a `uuid`, and the CLI echoes it when it reads the message (`--replay-user-messages`); that is what marks a message read. Until then it is stored as written-but-unread, so a restart puts it back in the queue; an error result, a usage-limit retry or an idle process (no event for `PINGU_LIVE_IDLE_MS`, default 60 s, after a result with unread input) kills the process and requeues or carries the unread messages so none runs twice. A stop drops them and clears `deliveredLive`.

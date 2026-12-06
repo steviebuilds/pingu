@@ -84,6 +84,10 @@ Also: `PINGU_MEMINFO`, `PINGU_MEM_RETRY_MS`, `PINGU_LIVE_IDLE_MS`, `PINGU_BG_WAI
 
 `PINGU_TRANSCRIBE_CMD` (default `scripts/asr/transcribe.sh`), `PINGU_TRANSCRIBE_TIMEOUT_MS`, `PINGU_VOICE_LEVEL_CMD` (default `scripts/asr/level.sh`; empty turns levelling off). The bundled transcriber runs on the host; `scripts/asr/setup.sh` installs it (about 770 MB) and `scripts/asr/README.md` documents its own `PINGU_ASR_*` keys. Any command that takes an audio file and prints `{"text": "…"}` works.
 
+## Uploads and video
+
+`PINGU_MAX_UPLOAD_BYTES` (default 4 GiB) is the largest chunked upload; `PINGU_MIN_FREE_DISK_BYTES` (default 5 GiB) is the free space on the state volume that must remain after an upload is accepted (otherwise `507`). `PINGU_FFPROBE` and `PINGU_FFMPEG` (defaults `ffprobe` and `ffmpeg` on PATH) are used for video attachments' probe data and poster frames; without them the fields are left out. See [API.md](API.md#chunked-uploads-and-video-server-210).
+
 ## Heartbeat and host watch
 
 | Key | Default | Notes |
