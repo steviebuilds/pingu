@@ -57,7 +57,8 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 | `PINGU_RESERVED_BOTS` | the lead bot | Always get a free slot. |
 | `PINGU_MIN_AVAILABLE_MB` | `1536` | New runs wait below this much free memory: the lower of the host's `MemAvailable` and the server's cgroup headroom (`memory.max` − `memory.current` + `inactive_file`). |
 | `PINGU_MEM_CGROUP` | the server's own cgroup | cgroup v2 directory whose headroom the memory check reads; empty turns the cgroup check off. |
-| `PINGU_RUN_MEM_MB` | `500` | Memory counted for each run started in the same pass, before it has allocated. |
+| `PINGU_RUN_MEM_MB` | `500` | Memory counted for each run started within the last `PINGU_RUN_MEM_WINDOW_S` seconds, before it has allocated. |
+| `PINGU_RUN_MEM_WINDOW_S` | `90` | How long a started run is counted against the memory check. |
 | `PINGU_RUN_TIMEOUT_MS` | two hours | |
 | `PINGU_LIVE_INPUT` | `1` | Messages sent mid-run go into the running bot. |
 | `PINGU_RESUME_INTERRUPTED` | `1` | Continue runs a restart cut off. |

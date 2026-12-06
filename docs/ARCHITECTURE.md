@@ -78,7 +78,7 @@ A bot hands work to another bot with `pingu-send`. Inside a run, the new thread 
 ## Keeping runs healthy
 
 - **Concurrency.** At most `PINGU_MAX_RUNS` runs at once (default 6), at most `PINGU_MAX_RUNS_PER_BOT` per bot (4), with a slot kept free for `PINGU_RESERVED_BOTS` (the lead bot).
-- **Memory.** New runs wait while free memory, the lower of the host's and the server cgroup's headroom, is under `PINGU_MIN_AVAILABLE_MB` (1536); each run started in the same pass counts `PINGU_RUN_MEM_MB` (500) against it.
+- **Memory.** New runs wait while free memory, the lower of the host's and the server cgroup's headroom, is under `PINGU_MIN_AVAILABLE_MB` (1536); each run started in the last `PINGU_RUN_MEM_WINDOW_S` seconds (90) counts `PINGU_RUN_MEM_MB` (500) against it until it has allocated.
 - **Time.** A run is stopped after two hours (`PINGU_RUN_TIMEOUT_MS`).
 - **Stalls.** A watchdog stops a run that has been silent for 20 minutes, only sleeping for 30, or stuck on background tasks for 45, continues it once, then fails it. Actions are logged to `state/pingu/watchdog.jsonl`.
 - **Usage limits.** Limit errors cool the account and the run moves to the next one.

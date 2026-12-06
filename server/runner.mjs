@@ -276,6 +276,7 @@ export class Runner {
     this.active = new Map(); // threadId -> { handle, stopped, deleted, stream, session, open }
     this.waiters = new Map(); // user messageId -> [resolve]
     this.memTimer = null;
+    this.recentStarts = [];
     this.pausedUntil = 0; // drain mode: until this time only reserved bots start (see pause())
     this.pauseReason = '';
     this.pauseTimer = null;
@@ -434,11 +435,10 @@ export class Runner {
 
   kick() {
     if (this.closed) return;
-    let startedThisKick = 0;
     for (;;) {
       const threadId = this.nextRunnable();
       if (!threadId) return;
-      const available = memAvailableMb(this.config) - startedThisKick * (this.config.runMemMb ?? 0);
+      const available = memAvailableMb(this.config) - this.recentStartsMb();
       if (available < this.config.minAvailableMb) {
         if (!this.memTimer) {
           log(`only ${Math.round(available)} MB available; holding queued runs`);
@@ -451,8 +451,13 @@ export class Runner {
         return;
       }
       this.start(threadId);
-      startedThisKick++;
     }
+  }
+
+  recentStartsMb() {
+    const cutoff = Date.now() - (this.config.runMemWindowMs ?? 0);
+    this.recentStarts = this.recentStarts.filter((at) => at > cutoff);
+    return this.recentStarts.length * (this.config.runMemMb ?? 0);
   }
 
   // Drain mode, for deploys: until the time is up, only the reserved bots (the Chief of Staff) start new runs, so
@@ -531,6 +536,7 @@ export class Runner {
   start(threadId) {
     const message = this.store.nextPending(threadId);
     this.store.takePending(message.id);
+    this.recentStarts.push(Date.now());
     // What this run began with, for continuing it if a restart cuts it off.
     this.store.updateThread(threadId, { runSource: message.meta.source ?? OWNER_SOURCE, runContinues: Number(message.meta.autoContinue) || 0, runFirstId: message.id, runStallContinues: Number(message.meta.stallContinue) || 0 });
     // watch: the progress clocks of the main claude process; stalled: set by the watchdog when it kills the process.

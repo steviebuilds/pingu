@@ -182,20 +182,23 @@ test('a queued thread waits while the cgroup is nearly full, even with plenty of
   }
 });
 
-test('runs started in the same pass each count against the memory reading', async () => {
-  const s = await startServer({ config: { minAvailableMb: 1000, runMemMb: 500, memRetryMs: 1500 } });
+test('a run started a moment ago counts against the memory reading of later requests', async () => {
+  const s = await startServer({ config: { minAvailableMb: 1000, runMemMb: 500, runMemWindowMs: 60_000, memRetryMs: 60_000 } });
   try {
     const gate = join(s.root, 'gate-mem');
-    writeFileSync(s.config.memInfoFile, meminfo(100));
-    const ids = [await create(s, 'acme-lead', `GATE:${gate} SAY:1`), await create(s, 'brief', `GATE:${gate} SAY:2`)];
-    assert.deepEqual(await Promise.all(ids.map((id) => status(s, id))), ['queued', 'queued']);
     writeFileSync(s.config.memInfoFile, meminfo(1_400));
-    await waitFor(async () => (await Promise.all(ids.map((id) => status(s, id)))).includes('running'), { message: 'one run starts when memory recovers' });
-    const states = await Promise.all(ids.map((id) => status(s, id)));
-    assert.deepEqual([...states].sort(), ['queued', 'running'], '1400 - 500 is under the 1000 minimum for the second run');
+    const first = await create(s, 'acme-lead', `GATE:${gate} SAY:1`);
+    await waitFor(async () => (await status(s, first)) === 'running', { message: 'the first run starts on 1400 MB' });
+    const second = await create(s, 'brief', `GATE:${gate} SAY:2`);
+    assert.equal(await status(s, second), 'queued', '1400 - 500 for the run just started is under the 1000 minimum');
+    s.config.runMemWindowMs = 1;
+    const third = await create(s, 'brief', `GATE:${gate} SAY:3`);
+    await waitFor(async () => (await status(s, second)) === 'running', { message: 'the second run starts once the first is out of the window' });
     writeFileSync(s.config.memInfoFile, meminfo(8_000));
     writeFileSync(gate, '');
-    for (const id of ids) await settled(s, id);
+    await settled(s, first);
+    await settled(s, second);
+    await settled(s, third);
   } finally {
     await s.close();
   }

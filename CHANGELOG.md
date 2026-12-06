@@ -4,6 +4,10 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 ## [Unreleased]
 
+### Changed
+
+- **Run slots:** the defaults are now 6 runs at once (`PINGU_MAX_RUNS`) and 4 per bot (`PINGU_MAX_RUNS_PER_BOT`). The memory guard also reads the server's cgroup headroom (`memory.max` - `memory.current` + `inactive_file`, `PINGU_MEM_CGROUP`) and uses the lower of that and `MemAvailable`. Each run started in the last 90 seconds (`PINGU_RUN_MEM_WINDOW_S`) counts 500 MB (`PINGU_RUN_MEM_MB`) against the reading until it has allocated, so a burst of new runs cannot all pass the check on one reading.
+
 ### Added
 
 - **Watch-face button:** a WidgetKit accessory widget (circular, corner, inline and rectangular, so the Smart Stack too). One tap opens the watch app on New chat with recording running (`pingu://new-chat?record=1`). A take already recording in a thread is never moved or dropped.

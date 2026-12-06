@@ -141,6 +141,7 @@ export function loadConfig(env = process.env) {
     memInfoFile: get('PINGU_MEMINFO', '/proc/meminfo'),
     memCgroupDir: get('PINGU_MEM_CGROUP', undefined),
     runMemMb: Number(get('PINGU_RUN_MEM_MB', 500)),
+    runMemWindowMs: Number(get('PINGU_RUN_MEM_WINDOW_S', 90)) * 1000,
     memRetryMs: Number(get('PINGU_MEM_RETRY_MS', 30_000)),
     // Messages sent during a run go into the live claude process (stream-json input); 0 = queue them as before.
     liveInput: !/^(0|false|off|no)$/i.test(get('PINGU_LIVE_INPUT', '1')),
