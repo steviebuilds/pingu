@@ -18,7 +18,12 @@ fi
 if [ -n "$(git diff --cached --name-only --diff-filter=AMR -- server scripts bin apps/pingu 2>/dev/null)" ]; then
   checker="$top/scripts/check-comments.mjs"
   if [ ! -f "$checker" ]; then
-    :
+    common="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
+    [ -n "$common" ] && checker="$(dirname "$common")/scripts/check-comments.mjs"
+  fi
+  if [ ! -f "$checker" ]; then
+    echo "pre-commit: scripts/check-comments.mjs not found in this checkout or the main checkout, so the comment check could not run. Commit blocked." >&2
+    status=1
   elif ! command -v node >/dev/null 2>&1; then
     echo "pre-commit: node is not on PATH, so the comment check was skipped" >&2
   elif ! node --check "$checker" 2>/dev/null; then
