@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Model-free resource watcher for the Pingu host (named by PINGU_HOST_NAME). Safe to run every 10-15 minutes; finishes in seconds.
-# Reads MemAvailable, /proc/pressure/memory, swap, disk free and the top processes by RSS. Linux only.
+# Reads MemAvailable and the Pingu server unit's cgroup headroom (the lower of the two counts), /proc/pressure/memory, swap, disk free and the top processes by RSS. Linux only.
 # Fixes only what docs/OPERATIONS.md approves without asking: it restarts the optional local search
 # service (QMD_UNIT, default qmd-mcp.service; skipped when that unit does not exist), and nothing else, when
 #   - it is idle with RSS above QMD_IDLE_MAX_MB on two checks in a row, or
@@ -26,6 +26,7 @@ set -uo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/lib/paths.sh"
 pingu_load_env
+. "$PINGU_ENGINE/scripts/lib/mem-headroom.sh"
 HOST_NAME="${PINGU_HOST_NAME:-$(hostname)}"
 OWNER_NAME="${PINGU_OWNER_NAME:-the owner}"
 LEAD_BOT="${PINGU_LEAD_BOT:-chief-of-staff}"
@@ -75,7 +76,10 @@ log() {
 }
 
 # --- Read the machine ---------------------------------------------------------
-avail_mb=$(awk '/^MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+host_avail_mb=$(awk '/^MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+cg_headroom_mb=$(pingu_cgroup_headroom_mb)
+avail_mb=$host_avail_mb
+[ -n "$cg_headroom_mb" ] && [ "$cg_headroom_mb" -lt "$avail_mb" ] && avail_mb=$cg_headroom_mb
 total_mb=$(awk '/^MemTotal/ { printf "%d", $2 / 1024 }' /proc/meminfo)
 read -r swap_total_mb swap_free_mb < <(awk '/^SwapTotal/ {t=$2} /^SwapFree/ {f=$2} END {printf "%d %d\n", t/1024, f/1024}' /proc/meminfo)
 swap_pct=0; [ "$swap_total_mb" -gt 0 ] && swap_pct=$(( (swap_total_mb - swap_free_mb) * 100 / swap_total_mb ))
@@ -137,7 +141,7 @@ if [ -n "$qmd_pid" ]; then
 fi
 
 if [ "$DRY" = 1 ]; then
-  echo "${HOST_NAME}: ${avail_mb}/${total_mb} MB available, pressure full avg60=${psi60}% avg300=${psi300}%, swap ${swap_pct}% of ${swap_total_mb} MB, disk ${disk_free_gb} GB free"
+  echo "${HOST_NAME}: ${avail_mb}/${total_mb} MB available (host ${host_avail_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB), pressure full avg60=${psi60}% avg300=${psi300}%, swap ${swap_pct}% of ${swap_total_mb} MB, disk ${disk_free_gb} GB free"
   echo "qmd: pid ${qmd_pid:-none}, RSS ${qmd_mb} MB, cgroup ${qmd_cg_mb} MB, cpu ${qmd_cpu}% ($([ "$qmd_busy" = 1 ] && echo busy || echo idle); busy runs ${busy_runs}, big-idle runs ${high_idle_runs})"
   echo "limits: idle RSS ${QMD_IDLE_MAX_MB} MB (2 checks), hard cgroup ${QMD_HARD_MAX_MB} MB, tight-min ${QMD_TIGHT_MIN_MB} MB, min avail ${MIN_AVAIL_MB} MB"
   echo "top by RSS:"; echo "$top" | sed 's/^/  /'
@@ -156,7 +160,7 @@ if [ -n "$restart_why" ]; then
     if systemctl --user restart "$QMD_UNIT"; then
       put qmd-last-restart "$now"; put qmd-busy-runs 0; put qmd-high-idle-runs 0
       sleep 5
-      after=$(awk '/^MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+      after=$(pingu_headroom_mb)
       log "restarted $QMD_UNIT: $restart_why; available ${before} -> ${after} MB"
       avail_mb=$after; restarted=1
       [ "$avail_mb" -ge "$CRIT_AVAIL_MB" ] && critical=0
@@ -213,7 +217,7 @@ put psi-runs "$psi_runs"
 
 # Low memory that qmd isn't causing: escalate at once if critical, else after two checks in a row.
 if [ "$low_runs" -ge 2 ] || { [ "$critical" = 1 ] && [ "$restarted" = 0 ]; }; then
-  problems+=("only ${avail_mb} MB of ${total_mb} MB available (qmd is at ${qmd_mb} MB)")
+  problems+=("only ${avail_mb} MB available (host ${host_avail_mb} MB of ${total_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB; qmd is at ${qmd_mb} MB)")
 fi
 # Sustained pressure across two checks, unless this run just restarted qmd to relieve it.
 [ "$psi_runs" -ge 2 ] && [ "$restarted" = 0 ] && problems+=("memory pressure sustained: full avg300=${psi300}% for ${psi_runs} checks")

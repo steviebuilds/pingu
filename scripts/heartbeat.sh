@@ -365,10 +365,14 @@ for repo in "${REPOS[@]}"; do
 done
 
 psi=$(awk '/^full/ { split($3, a, "="); printf "%d", a[2] }' /proc/pressure/memory 2>/dev/null)
-avail_mb=$(awk '/MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+. "$(dirname "$(readlink -f "$0")")/lib/mem-headroom.sh"
+host_avail_mb=$(awk '/MemAvailable/ { printf "%d", $2 / 1024 }' /proc/meminfo)
+cg_headroom_mb=$(pingu_cgroup_headroom_mb)
+avail_mb=$host_avail_mb
+[ -n "$cg_headroom_mb" ] && [ "$cg_headroom_mb" -lt "$avail_mb" ] && avail_mb=$cg_headroom_mb
 mem_problem=""
 [ "${psi:-0}" -ge "${PSI_FULL_AVG300:-20}" ] && mem_problem+="memory pressure ${psi}% (5-min average); "
-[ "${avail_mb:-99999}" -lt "${MIN_AVAIL_MB:-2048}" ] && mem_problem+="only ${avail_mb} MB available; "
+[ "${avail_mb:-99999}" -lt "${MIN_AVAIL_MB:-2048}" ] && mem_problem+="only ${avail_mb} MB available${cg_headroom_mb:+ (host ${host_avail_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb} MB)}; "
 prev_mem=$(cat "$STATE/memory" 2>/dev/null || echo ok)
 if [ -n "$mem_problem" ] && [ "$prev_mem" = ok ]; then
   echo problem > "$STATE/memory"

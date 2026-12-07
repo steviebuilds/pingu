@@ -9,10 +9,18 @@
 #     with nothing newer than CACHE_DAYS days
 #   - .turbo/cache entries older than CACHE_DAYS days in each clone under PINGU_DEV_ROOT
 #   - yarn, npm, pnpm and pip caches when free disk is below PKG_CACHE_BELOW_GB
+#   - /tmp is RAM on hosts where it is a tmpfs, so old scratch there is removed: /tmp/.pnpm-store,
+#     /tmp/critic-* and every other top-level file or folder owned by the running user (kits, caches,
+#     downloads) with nothing newer than TMP_DAYS days (the first two: TMP_FAST_HOURS hours). Never
+#     touched: other users' files, sockets, symlinks, systemd/tmux/ssh/snap entries, anything holding a git
+#     checkout (.git within three levels), anything a process has as its working directory or
+#     mentions on its command line, anything with an open file. The whole /tmp step is skipped while a
+#     heavy job (the default bin/heavy lock; lanes such as bulk don't count) is running. Scratch for kits and caches belongs under ~/scratch.
 # With PINGU_DEV_ROOT and PINGU_CLEANUP_CACHE_GLOBS unset only the package caches are touched.
 # Logs each action to state/host-cleanup/log and prints a one-line summary when it freed anything.
 # Usage: host-cleanup.sh [--dry-run]
 # Overridable (env): PINGU_DEV_ROOT (or DEV_ROOT) PINGU_CLEANUP_CACHE_GLOBS IDLE_DAYS CACHE_DAYS PKG_CACHE_BELOW_GB HOST_CLEANUP_STATE
+#   TMP_DIR TMP_DAYS TMP_FAST_HOURS
 set -uo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/lib/paths.sh"
@@ -23,6 +31,9 @@ CACHE_GLOBS="${PINGU_CLEANUP_CACHE_GLOBS:-}"
 IDLE_DAYS="${IDLE_DAYS:-2}"
 CACHE_DAYS="${CACHE_DAYS:-3}"
 PKG_CACHE_BELOW_GB="${PKG_CACHE_BELOW_GB:-25}"
+TMP_DIR="${TMP_DIR:-/tmp}"
+TMP_DAYS="${TMP_DAYS:-2}"
+TMP_FAST_HOURS="${TMP_FAST_HOURS:-12}"
 REGEN_IGNORED='(^|/)(node_modules|__pycache__|\.turbo|\.next|\.expo|dist|coverage|\.cache|\.pytest_cache)(/|$)|\.tsbuildinfo$|\.pyc$'
 
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
@@ -105,6 +116,52 @@ for t in ${DEV_ROOT:+"$DEV_ROOT"/*/.turbo/cache}; do
   [ "$DRY" = 0 ] && find "$t" -type f -mtime +"$CACHE_DAYS" -delete
 done
 
+heavy_running() {
+  local l="${XDG_RUNTIME_DIR:-/tmp}/pingu-heavy.lock"
+  [ -e "$l" ] || return 1
+  ( exec 8>"$l"; flock -n 8 ) || return 0
+  return 1
+}
+
+tmp_busy() {
+  local e=$1 p
+  for p in /proc/[0-9]*; do
+    case "$(readlink "$p/cwd" 2>/dev/null)" in "$e"|"$e"/*) return 0;; esac
+    [ "$p" = "/proc/$$" ] && continue
+    { tr '\0' ' ' < "$p/cmdline" | grep -qF -- "$e"; } 2>/dev/null && return 0
+  done
+  [ -n "$(lsof -t +D "$e" 2>/dev/null | head -1)" ] && return 0
+  return 1
+}
+
+tmp_removed=0; tmp_skipped_heavy=0
+if [ -d "$TMP_DIR" ] && [ -n "$TMP_DIR" ] && [ "$TMP_DIR" != / ]; then
+  if heavy_running; then
+    tmp_skipped_heavy=1; log "skipped $TMP_DIR clean-up: a heavy job is running"
+  else
+    me=$(id -u)
+    while IFS= read -r e; do
+      name=${e##*/}
+      case "$name" in
+        systemd-*|tmux-*|ssh-*|snap-*|.ICE-unix|.X11-unix|.XIM-unix|.font-unix|.X*-lock|.pingu*|pingu-heavy*) continue;;
+      esac
+      [ -L "$e" ] && continue
+      [ -f "$e" ] || [ -d "$e" ] || continue
+      case "$name" in
+        .pnpm-store|critic-*) limit_min=$(( TMP_FAST_HOURS * 60 ));;
+        *) limit_min=$(( TMP_DAYS * 1440 ));;
+      esac
+      [ -n "$(find "$e" -mmin -"$limit_min" -print -quit 2>/dev/null)" ] && continue
+      [ -n "$(find "$e" -maxdepth 3 -name .git -print -quit 2>/dev/null)" ] && continue
+      [ -n "$(find "$e" ! -user "$me" -print -quit 2>/dev/null)" ] && continue
+      tmp_busy "$e" && continue
+      log "remove stale $TMP_DIR entry $e ($(du -sh "$e" 2>/dev/null | cut -f1), idle over $(( limit_min / 60 )) h)"
+      [ "$DRY" = 0 ] && rm -rf -- "$e"
+      tmp_removed=$((tmp_removed + 1))
+    done < <(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -user "$me" 2>/dev/null)
+  fi
+fi
+
 if [ "$(free_gb)" -lt "$PKG_CACHE_BELOW_GB" ]; then
   log "free disk below ${PKG_CACHE_BELOW_GB} GB: cleaning yarn, npm, pnpm and pip caches"
   if [ "$DRY" = 0 ]; then
@@ -118,9 +175,9 @@ fi
 
 after=$(free_gb)
 if [ "$DRY" = 1 ]; then
-  echo "dry run: would remove $removed worktrees ($archived archived first), $caches stale caches; ${before} GB free now"
-elif [ "$after" -gt "$before" ] || [ "$removed" -gt 0 ]; then
-  summary="host-cleanup: ${before} -> ${after} GB free; removed $removed worktrees ($archived kept as refs/archive), $caches stale caches"
+  echo "dry run: would remove $removed worktrees ($archived archived first), $caches stale caches, $tmp_removed stale $TMP_DIR entries$([ "$tmp_skipped_heavy" = 1 ] && echo " ($TMP_DIR skipped: heavy job running)"); ${before} GB free now"
+elif [ "$after" -gt "$before" ] || [ "$removed" -gt 0 ] || [ "$tmp_removed" -gt 0 ]; then
+  summary="host-cleanup: ${before} -> ${after} GB free; removed $removed worktrees ($archived kept as refs/archive), $caches stale caches, $tmp_removed $TMP_DIR entries"
   log "$summary"
   echo "$(stamp) $summary"
 fi
