@@ -62,6 +62,7 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 | `PINGU_RUN_TIMEOUT_MS` | two hours | |
 | `PINGU_LIVE_INPUT` | `1` | Messages sent mid-run go into the running bot. |
 | `PINGU_RESUME_INTERRUPTED` | `1` | Continue runs a restart cut off. |
+| `PINGU_OWNER_FLAG_BOTS` | `*` (every bot) | Bots whose threads may flag the owner's Inbox. Set it to the lead bot and any other bot's flag (`NEEDS_OWNER`, `FAILED:`, a question block, a crash, an alert note) becomes an escalation thread with the lead bot instead, which decides whether the owner hears about it. Threads the owner started or wrote in still flag the owner. |
 | `PINGU_BATCH_REPORT_BOTS` | the lead bot | Bots whose incoming reports are held and handed over together each hour. |
 
 Also: `PINGU_MEMINFO`, `PINGU_MEM_RETRY_MS`, `PINGU_LIVE_IDLE_MS`, `PINGU_BG_WAIT_CEILING_MS`.

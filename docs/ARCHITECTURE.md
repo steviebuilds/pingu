@@ -73,7 +73,7 @@ When a run ends, the runner reads the final reply:
 
 ## Threads between bots
 
-A bot hands work to another bot with `pingu-send`. Inside a run, the new thread records its parent and source, and its result goes back to the parent thread instead of to the owner. Reports to the lead bot are held and handed over together once an hour (`PINGU_BATCH_REPORT_BOTS`, `POST /api/drain`), unless they are urgent or the owner wrote in the last few hours (`PINGU_OWNER_ACTIVE_HOURS`). Only the lead bot talks to the owner by default.
+A bot hands work to another bot with `pingu-send`. Inside a run, the new thread records its parent and source, and its result goes back to the parent thread instead of to the owner. Reports to the lead bot are held and handed over together once an hour (`PINGU_BATCH_REPORT_BOTS`, `POST /api/drain`), unless they are urgent or the owner wrote in the last few hours (`PINGU_OWNER_ACTIVE_HOURS`). Only the lead bot talks to the owner by default. With `PINGU_OWNER_FLAG_BOTS` set to the lead bot, anything another bot's own thread would flag (a question, `NEEDS_OWNER`, `FAILED:`, a crash) goes to the lead bot as an escalation thread instead of the owner's Inbox.
 
 ## Keeping runs healthy
 

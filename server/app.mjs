@@ -546,7 +546,9 @@ export function createPingu(config) {
   // A model-free assistant line (POST /api/threads/:id/notes, and the login alerts): never touches the claude session or
   // starts a run. `alert` flags and pushes, `resolve` clears needsYou (no push), `title` renames. Returns the stored thread.
   const postNote = (thread, { text, alert, resolve, title }) => {
-    const flags = Boolean(alert) && flagsOwner(thread);
+    const routed = Boolean(alert) && runner.viaLead(thread);
+    if (routed) runner.escalate(thread, text);
+    const flags = Boolean(alert) && !routed && flagsOwner(thread);
     const message = store.addMessage({ threadId: thread.id, role: 'assistant', text: text.trim(), meta: { source: 'note', ...(flags ? { flaggedBy: 'alarm' } : {}), ...(resolve ? { resolve: true } : {}) } });
     const fields = { unread: true };
     if (title) Object.assign(fields, { title: title.trim().slice(0, 200), titleSource: 'renamed' });

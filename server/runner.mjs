@@ -367,8 +367,11 @@ export class Runner {
       if (this.continueInterrupted(id)) continue;
       const text = 'Interrupted: the Pingu server restarted during this run. Send a message to carry on.';
       this.store.addMessage({ threadId: id, role: 'error', text });
-      const child = isChildThread(this.store.getThread(id));
-      this.store.updateThread(id, child ? { status: 'failed' } : { status: 'failed', needsYou: true, unread: true });
+      const thread = this.store.getThread(id);
+      const child = isChildThread(thread);
+      const routed = !child && this.viaLead(thread);
+      this.store.updateThread(id, child ? { status: 'failed' } : { status: 'failed', needsYou: !routed, unread: true });
+      if (routed) this.escalate(thread, `FAILED: ${text}`);
       if (child) this.report(id, `FAILED: ${text}`, { enqueue: false });
       else this.bus.emit('run.ended', { threadId: id, outcome: { ok: false, reply: `FAILED: ${text}` } });
     }
@@ -1547,6 +1550,13 @@ export class Runner {
       delete reply.flaggedBy;
     }
     if (alarm && !resolved && !reply.needsYou) Object.assign(reply, { needsYou: true, flaggedBy: 'alarm' });
+    const routed = reply.needsYou && !child && this.viaLead(thread);
+    if (routed) {
+      this.escalate(thread, reply.noReply ? `${thread.title} (the run raised an alarm and replied NO_REPLY)` : reply.raw ?? reply.text);
+      reply.needsYou = false;
+      delete reply.flaggedBy;
+      delete reply.questions;
+    }
     if (reply.noReply && !alarm && !held && !heldOpenIds.length && thread.source !== OWNER_SOURCE && this.store.countUserMessages(threadId) === 1) {
       this.removeThread(threadId);
       log(`run ${threadId} replied NO_REPLY; thread deleted`);
@@ -1592,9 +1602,9 @@ export class Runner {
     // Older cards of a question that was answered and is asked again are open again.
     this.emitQuestionMessages(threadId, reopened, message?.id);
     const heldOpen = heldOpenIds.length > 0;
-    const keepFlag = !child && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
+    const keepFlag = !child && !routed && thread.needsYou && (quietOnly || this.store.openQuestionCount(threadId) > 0);
     const unarchive = quietOnly && reply.needsYou && thread.archived;
-    this.store.updateThread(threadId, (reply.noReply && !alarm && !heldOpen) || child ? { status: idle } : { status: idle, unread: true, needsYou: reply.needsYou || keepFlag || heldOpen, ...(unarchive ? { archived: false } : {}) });
+    this.store.updateThread(threadId, (reply.noReply && !alarm && !heldOpen) || child ? { status: idle } : { status: idle, unread: true, needsYou: !routed && (reply.needsYou || keepFlag || heldOpen), ...(unarchive ? { archived: false } : {}) });
     log(`run ${threadId} done (${meta.account}, ${Math.round((meta.durationMs ?? 0) / 1000)}s, $${(meta.costUsd ?? 0).toFixed(3)})`);
     const noReply = reply.noReply && !alarm && !heldOpen;
     const heldTitle = heldOpen && reply.noReply ? this.store.getMessages(threadId).flatMap((m) => m.meta?.questions ?? []).find((q) => q.id === heldOpenIds[0])?.title : undefined;
@@ -1700,8 +1710,45 @@ export class Runner {
     this.bus.emit('message.created', this.store.addMessage({ threadId, role: 'error', text }));
     const thread = this.store.getThread(threadId);
     const child = isChildThread(thread) || thread?.ephemeral;
-    this.store.updateThread(threadId, child ? { status: 'failed' } : { status: 'failed', needsYou: true, unread: true });
+    const routed = !child && this.viaLead(thread);
+    this.store.updateThread(threadId, child ? { status: 'failed' } : { status: 'failed', needsYou: !routed, unread: true });
+    if (routed) this.escalate(thread, `FAILED: ${text}`);
     return { ok: false, reply: `FAILED: ${text}` };
+  }
+
+  viaLead(thread) {
+    const allowed = this.config.ownerFlagBots ?? ['*'];
+    if (!thread || allowed.includes('*') || allowed.includes(thread.bot) || thread.bot === this.leadBot()) return false;
+    if (isChildThread(thread) || thread.ephemeral || thread.source === OWNER_SOURCE) return false;
+    return !this.store.ownerWroteSince(thread.id, '1970-01-01T00:00:00.000Z');
+  }
+
+  escalate(thread, text) {
+    const bots = this.loadBots();
+    const lead = bots[this.leadBot()];
+    if (!lead) return log(`escalation from ${thread.id} lost: no lead bot ${this.leadBot()}`);
+    const name = bots[thread.bot]?.name ?? thread.bot;
+    const owner = this.ownerName();
+    const target = this.store.createThread({
+      bot: this.leadBot(),
+      title: `${name}: ${thread.title}`.slice(0, 100),
+      ...botDefaults(lead),
+      source: `bot:${thread.bot}`,
+      sessionId: newSessionId(),
+    });
+    const hold = (this.config.batchReportBots ?? DEFAULT_BATCH_BOTS).includes(this.leadBot()) && !isUrgentReport(text);
+    const message = this.store.addMessage({
+      threadId: target.id,
+      role: 'user',
+      text: `Escalation from ${name} (thread ${thread.id}, "${thread.title}"). This would have gone to ${owner}'s Inbox, but ${owner} only hears from you. Sort it out yourself or with the lead (bin/pingu-send ${thread.bot} --thread ${thread.id}). Flag ${owner} only for a decision only they can make; if it needs nothing, reply NO_REPLY.\n\n${String(text).trim()}`,
+      meta: { source: `bot:${thread.bot}`, from: thread.bot, escalatedFrom: thread.id },
+      pending: hold ? 'held' : true,
+    });
+    this.bus.emit('message.created', message);
+    log(`escalation ${thread.id} -> ${target.id}${hold ? ' (held)' : ''}`);
+    this.emitThread(target.id);
+    if (!hold) this.enqueue(target.id);
+    return target.id;
   }
 
   update(childId, text) {

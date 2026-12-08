@@ -234,6 +234,10 @@ export function loadConfig(env = process.env) {
     titleModel: get('PINGU_TITLE_MODEL', 'claude-haiku-5-5'),
     titleTimeoutMs: Number(get('PINGU_TITLE_TIMEOUT_MS', 20_000)),
     // Bots whose threads get routine child reports held for batching (comma separated bot ids).
+    ownerFlagBots: get('PINGU_OWNER_FLAG_BOTS', '*')
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean),
     batchReportBots: get('PINGU_BATCH_REPORT_BOTS', who.leadBot)
       .split(',')
       .map((s) => s.trim())
