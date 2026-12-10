@@ -103,6 +103,9 @@ struct ShareToolbarButton: View {
         } label: {
             Label("Share Link", systemImage: artifact.activeShares > 0 ? "link.circle.fill" : "link")
         }
+        #if os(macOS)
+        .buttonStyle(PlainIconButtonStyle())
+        #endif
         .help(artifact.activeShares > 0 ? "Share link (\(artifact.activeShares) active)" : "Share a read-only link")
     }
 
@@ -147,6 +150,114 @@ struct ShareLinksSheet: View {
     private var artifact: Artifact? { store.artifacts.artifact(artifactID) }
 
     var body: some View {
+        #if os(macOS)
+        macSheet
+        #else
+        phoneSheet
+        #endif
+    }
+
+    #if os(macOS)
+    private var macSheet: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text("Share \(artifact?.displayTitle ?? "Artifact")")
+                    .font(.system(size: TypeScale.prose, weight: .semibold))
+                    .lineLimit(1)
+                Spacer()
+                Button("Done") { dismiss() }
+                    .keyboardShortcut(.defaultAction)
+            }
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
+            Color.hairline.frame(height: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    SheetRow("Expires after") {
+                        Picker("Expires after", selection: $model.days) {
+                            ForEach(ShareLinksModel.choices, id: \.self) { days in
+                                Text(ShareLinksModel.phrase(days)).tag(days)
+                            }
+                        }
+                        .pickerStyle(.segmented)
+                        .labelsHidden()
+                        .fixedSize()
+                    }
+                    Color.hairline.frame(height: 1)
+                    SheetRow("New link", detail: "Anyone with the link can view \(artifact?.isBoard == true ? "this board" : "this document") in a browser, read-only, until it expires or you revoke it.") {
+                        Button {
+                            Task { await model.create() }
+                        } label: {
+                            Label(model.working ? "Making link…" : "Copy New Link", systemImage: "link.badge.plus")
+                        }
+                        .disabled(model.working)
+                    }
+                    Color.hairline.frame(height: 1)
+                    HStack {
+                        Text("Active links")
+                            .font(.system(size: TypeScale.footnote, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if model.links.count > 1 {
+                            Button("Revoke All", role: .destructive) { confirmRevokeAll = true }
+                                .buttonStyle(QuietButtonStyle())
+                                .foregroundStyle(.red)
+                        }
+                    }
+                    .frame(minHeight: 28)
+                    .padding(.top, 18)
+                    .padding(.bottom, 8)
+                    linksCard
+                }
+                .padding(.horizontal, 20)
+                .padding(.bottom, 20)
+            }
+        }
+        .background(Color.chatSurface)
+        .frame(minWidth: 460, idealWidth: 520, minHeight: 420, idealHeight: 480)
+        .confirmationDialog("Revoke every link to \(artifact?.displayTitle ?? "this artifact")?", isPresented: $confirmRevokeAll, titleVisibility: .visible) {
+            Button("Revoke All", role: .destructive) { Task { await model.revokeAll() } }
+        } message: {
+            Text("Anyone holding one of these links loses access at once.")
+        }
+        .task(id: artifact?.activeShares) { await model.load() }
+        .onAppear { ShareLinksDebug.open = model }
+    }
+
+    private var linksCard: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !model.loaded {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+            } else if let error = model.error, model.links.isEmpty {
+                Label(error, systemImage: "exclamationmark.triangle")
+                    .font(.system(size: TypeScale.body))
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+            } else if model.links.isEmpty {
+                Text("No active links")
+                    .font(.system(size: TypeScale.body))
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+            } else {
+                ForEach(Array(model.links.enumerated()), id: \.element.id) { index, link in
+                    if index > 0 { Color.hairline.frame(height: 1) }
+                    ShareLinkRow(link: link, fresh: link.id == model.lastCopied) {
+                        Task { await model.revoke(link) }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+    }
+    #endif
+
+    private var phoneSheet: some View {
         NavigationStack {
             Form {
                 Section {
@@ -240,15 +351,27 @@ struct ShareLinkRow: View {
                 .frame(width: 22)
             VStack(alignment: .leading, spacing: 2) {
                 Text(link.label.isEmpty ? "Link made \(Self.day(link.createdAt))" : link.label)
+                    #if os(macOS)
+                    .font(.system(size: TypeScale.body))
+                    #endif
                     .lineLimit(1)
                 Text(details)
+                    #if os(macOS)
+                    .font(.system(size: TypeScale.footnote))
+                    #else
                     .font(.caption)
+                    #endif
                     .foregroundStyle(.secondary)
                     .lineLimit(2)
             }
             Spacer(minLength: 8)
             Button("Revoke", role: .destructive, action: revoke)
+                #if os(macOS)
+                .buttonStyle(QuietButtonStyle())
+                .foregroundStyle(.red)
+                #else
                 .buttonStyle(.borderless)
+                #endif
         }
         .accessibilityElement(children: .combine)
         .accessibilityAction(named: "Revoke", revoke)

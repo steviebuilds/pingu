@@ -230,6 +230,18 @@ struct BoardPane: View {
                         .controlSize(.regular)
                 }
             case .failed(let message):
+                #if os(macOS)
+                QuietEmptyState(title: "Can't load \(artifact.displayTitle)", systemImage: "rectangle.3.group", message: message) {
+                    if let url = model.url {
+                        Button("Reload") { model.reload() }
+                            .buttonStyle(QuietButtonStyle())
+                            .foregroundStyle(Color.brand)
+                        Button("Open in Browser") { BoardNavigation.openOutside(url) }
+                            .buttonStyle(QuietButtonStyle())
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                #else
                 ContentUnavailableView {
                     Label("Can't load \(artifact.displayTitle)", systemImage: "rectangle.3.group")
                 } description: {
@@ -243,6 +255,7 @@ struct BoardPane: View {
                         }
                     }
                 }
+                #endif
             case .ready:
                 EmptyView()
             }
@@ -255,9 +268,15 @@ struct BoardPane: View {
                 } label: {
                     Label("Reload", systemImage: "arrow.clockwise")
                 }
+                #if os(macOS)
+                .buttonStyle(PlainIconButtonStyle())
+                #endif
                 .help("Reload the board")
                 .disabled(model.url == nil)
             }
+            #if os(macOS)
+            .sharedBackgroundVisibility(.hidden)
+            #endif
         }
         .onAppear { BoardPages.open[artifact.id] = model }
         .onDisappear { if BoardPages.open[artifact.id] === model { BoardPages.open[artifact.id] = nil } }

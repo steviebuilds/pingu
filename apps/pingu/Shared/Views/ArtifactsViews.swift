@@ -186,11 +186,11 @@ struct ArtifactDetailView: View {
                 ToolbarItem(placement: .automatic) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(title)
-                            .font(.headline)
+                            .font(.system(size: 14.5, weight: .medium))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(subtitle)
-                            .font(.caption)
+                            .font(.system(size: TypeScale.footnote))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                     }
@@ -201,6 +201,9 @@ struct ArtifactDetailView: View {
                 #endif
                 if ShareToolbarButton.available(artifact, store: store), let artifact {
                     ToolbarItem(placement: .primaryAction) { ShareToolbarButton(artifact: artifact) }
+                    #if os(macOS)
+                    .sharedBackgroundVisibility(.hidden)
+                    #endif
                 }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
@@ -209,8 +212,14 @@ struct ArtifactDetailView: View {
                         Label("Chat", systemImage: "bubble.left.and.bubble.right")
                             .symbolVariant(artifacts.chatShown ? .fill : .none)
                     }
+                    #if os(macOS)
+                    .buttonStyle(PlainIconButtonStyle())
+                    #endif
                     .help(artifacts.chatShown ? "Hide chat" : "Show chat")
                 }
+                #if os(macOS)
+                .sharedBackgroundVisibility(.hidden)
+                #endif
             }
             #if os(iOS)
             .sheet(isPresented: $artifacts.chatShown) {

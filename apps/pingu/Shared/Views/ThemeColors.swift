@@ -151,10 +151,18 @@ extension EnvironmentValues {
     }
 }
 
-struct QuietEmptyState: View {
+struct QuietEmptyState<Actions: View>: View {
     let title: String
     let systemImage: String
     var message: String?
+    let actions: Actions
+
+    init(title: String, systemImage: String, message: String? = nil, @ViewBuilder actions: () -> Actions) {
+        self.title = title
+        self.systemImage = systemImage
+        self.message = message
+        self.actions = actions()
+    }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -172,7 +180,47 @@ struct QuietEmptyState: View {
                     .multilineTextAlignment(.center)
                     .frame(maxWidth: 320)
             }
+            if Actions.self != EmptyView.self {
+                HStack(spacing: 6) { actions }
+                    .padding(.top, 6)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+extension QuietEmptyState where Actions == EmptyView {
+    init(title: String, systemImage: String, message: String? = nil) {
+        self.init(title: title, systemImage: systemImage, message: message) { EmptyView() }
+    }
+}
+
+struct SheetRow<Control: View>: View {
+    let title: String
+    var detail: String?
+    let control: Control
+
+    init(_ title: String, detail: String? = nil, @ViewBuilder control: () -> Control) {
+        self.title = title
+        self.detail = detail
+        self.control = control()
+    }
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Space.l) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: TypeScale.body))
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: TypeScale.footnote))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            Spacer(minLength: Space.m)
+            control
+        }
+        .padding(.vertical, Space.m)
     }
 }
