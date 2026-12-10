@@ -227,7 +227,7 @@ export function loadConfig(env = process.env) {
     compactTokens: ((n) => (!Number.isFinite(n) || n < 0 ? 150_000 : n === 0 ? 0 : Math.max(80_000, n)))(Number(get('PINGU_COMPACT_TOKENS', 150_000))),
     // A resumed thread whose last call carried more than this, and that has been quiet for resumeCompactIdleMs (the
     // prompt cache has gone cold, so the next call re-reads it all anyway), is compacted before the run starts. 0 = never.
-    resumeCompactTokens: ((n) => (Number.isFinite(n) && n >= 0 ? n : 60_000))(Number(get('PINGU_RESUME_COMPACT_TOKENS', 60_000))),
+    resumeCompactTokens: ((n) => (Number.isFinite(n) && n >= 0 ? n : 150_000))(Number(get('PINGU_RESUME_COMPACT_TOKENS', 150_000))),
     resumeCompactIdleMs: ((n) => (Number.isFinite(n) && n >= 0 ? n * 60_000 : 3_600_000))(Number(get('PINGU_RESUME_COMPACT_IDLE_MIN', 60))),
     allowedLogins: get('PINGU_ALLOWED_LOGINS', '')
       .split(',')

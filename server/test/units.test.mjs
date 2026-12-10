@@ -140,10 +140,10 @@ test('PINGU_COMPACT_TOKENS: default, off, floor', () => {
 
 test('PINGU_RESUME_COMPACT_TOKENS / _IDLE_MIN: defaults, off, junk', () => {
   const cfg = (env) => loadConfig({ PINGU_DATA_DIR: '/nonexistent', ...env });
-  assert.equal(cfg({}).resumeCompactTokens, 60_000);
+  assert.equal(cfg({}).resumeCompactTokens, 150_000);
   assert.equal(cfg({}).resumeCompactIdleMs, 3_600_000);
   assert.equal(cfg({ PINGU_RESUME_COMPACT_TOKENS: '0' }).resumeCompactTokens, 0);
-  assert.equal(cfg({ PINGU_RESUME_COMPACT_TOKENS: 'lots', PINGU_RESUME_COMPACT_IDLE_MIN: '-1' }).resumeCompactTokens, 60_000);
+  assert.equal(cfg({ PINGU_RESUME_COMPACT_TOKENS: 'lots', PINGU_RESUME_COMPACT_IDLE_MIN: '-1' }).resumeCompactTokens, 150_000);
   assert.equal(cfg({ PINGU_RESUME_COMPACT_IDLE_MIN: '-1' }).resumeCompactIdleMs, 3_600_000);
   assert.equal(cfg({ PINGU_RESUME_COMPACT_IDLE_MIN: '5' }).resumeCompactIdleMs, 300_000);
 });
