@@ -198,6 +198,14 @@ struct ArtifactDetailView: View {
                 }
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible)
+                #else
+                ToolbarItem(placement: .principal) {
+                    Text(title)
+                        .font(.headline)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 #endif
                 if ShareToolbarButton.available(artifact, store: store), let artifact {
                     ToolbarItem(placement: .primaryAction) { ShareToolbarButton(artifact: artifact) }
