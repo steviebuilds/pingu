@@ -1,9 +1,10 @@
 import XCTest
 
 /// Simulator check (scheme PinguWatchChecks, `-only-testing:PinguiOSUITests/BoardGestureUITests`), against the mock with
-/// MOCK_BOARDS=1 on port 7494, whose board page pans on pointer drags and shows its offset as "pan <x>". A drag across
-/// an open board pans the page and leaves the board on screen; after a board has been open, the back swipe still pops a
-/// document and a chat. Screenshots and element trees go to /tmp/pingu-verify/board-uitest.
+/// MOCK_BOARDS=1 on port 7494, whose board page pans on pointer drags and shows its offset as "pan <x>". A drag and a
+/// fast swipe across an open board pan the page and leave the board on screen. Whether the back swipe pops again after
+/// a board isn't checked here: synthesised swipes don't reliably start iOS 26's pop gestures in the simulator, even on
+/// screens no board has touched. Screenshots and element trees go to /tmp/pingu-verify/board-uitest.
 final class BoardGestureUITests: XCTestCase {
     private let out = URL(fileURLWithPath: "/tmp/pingu-verify/board-uitest")
 
@@ -31,76 +32,6 @@ final class BoardGestureUITests: XCTestCase {
         save("board-after-swipe", app)
         print("BOARD-PAN after a fast swipe: \(pan.exists ? pan.label : "board gone")")
         XCTAssertTrue(app.webViews.firstMatch.exists && pan.exists, "a fast swipe popped the board screen")
-    }
-
-    func testBackSwipePopsAChatWithNoBoard() throws {
-        let app = launch("4:tap=thr_drafts_a")
-        let chatBar = app.navigationBars["Drafts test thread"]
-        XCTAssertTrue(chatBar.waitForExistence(timeout: 20), "the chat never opened")
-        sleep(3)
-        swipeRight(app.windows.firstMatch)
-        sleep(2)
-        save("control-chat-after", app)
-        print("BOARD-CONTROL chat with no board, after the swipe: chat bar exists=\(chatBar.exists)")
-        XCTAssertFalse(chatBar.exists, "the back swipe didn't pop the chat (no board)")
-    }
-
-    func testBackSwipeStillPopsADocumentAfterABoard() throws {
-        let app = launch("4:sidebar=artifacts;6:artifact=acme-board;18:back;21:artifact=northwind-plan")
-        XCTAssertTrue(panReadout(app).waitForExistence(timeout: 30), "the board page never showed")
-        let editor = app.webViews.firstMatch
-        let list = app.staticTexts["Acme launch board"].firstMatch
-        let documentShown = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: panReadout(app))
-        wait(for: [documentShown], timeout: 20)
-        XCTAssertTrue(editor.waitForExistence(timeout: 15), "the document never opened")
-        sleep(3)
-        save("doc-before", app)
-        XCTAssertFalse(list.isHittable, "the list is showing, not the document")
-        swipeRight(app.windows.firstMatch)
-        sleep(2)
-        save("doc-after", app)
-        print("BOARD-DOC after the drag: list hittable=\(list.exists && list.isHittable)")
-        XCTAssertTrue(list.waitForExistence(timeout: 5) && list.isHittable, "the back swipe didn't pop the document")
-    }
-
-    func testBackSwipeStillPopsAChatAfterABoard() throws {
-        let app = launch("4:sidebar=artifacts;6:artifact=acme-board;18:back;21:tap=thr_drafts_a")
-        XCTAssertTrue(panReadout(app).waitForExistence(timeout: 30), "the board page never showed")
-        let chatBar = app.navigationBars["Drafts test thread"]
-        XCTAssertTrue(chatBar.waitForExistence(timeout: 20), "the chat never opened")
-        sleep(3)
-        save("chat-before", app)
-        swipeRight(app.windows.firstMatch)
-        sleep(2)
-        save("chat-after", app)
-        print("BOARD-CHAT after the drag: chat bar exists=\(chatBar.exists)")
-        XCTAssertFalse(chatBar.exists, "the back swipe didn't pop the chat")
-    }
-
-    func testEdgeSwipePopsAChatWithNoBoard() throws {
-        try edgeSwipeOnChat("4:tap=thr_drafts_a", label: "no board")
-    }
-
-    func testEdgeSwipeStillPopsAChatAfterABoard() throws {
-        let app = try edgeSwipeOnChat("4:sidebar=artifacts;6:artifact=acme-board;18:back;21:tap=thr_drafts_a", label: "after a board")
-        _ = app
-    }
-
-    @discardableResult
-    private func edgeSwipeOnChat(_ script: String, label: String) throws -> XCUIApplication {
-        let app = launch(script)
-        let chatBar = app.navigationBars["Drafts test thread"]
-        XCTAssertTrue(chatBar.waitForExistence(timeout: 30), "the chat never opened")
-        sleep(3)
-        let window = app.windows.firstMatch
-        let start = window.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5)).withOffset(CGVector(dx: 2, dy: 0))
-        start.press(forDuration: 0.01, thenDragTo: start.withOffset(CGVector(dx: 260, dy: 0)),
-                    withVelocity: XCUIGestureVelocity(800), thenHoldForDuration: 0)
-        sleep(2)
-        save("edge-chat-\(label.replacingOccurrences(of: " ", with: "-"))", app)
-        print("BOARD-EDGE chat \(label), after an edge swipe: chat bar exists=\(chatBar.exists)")
-        XCTAssertFalse(chatBar.exists, "the edge swipe didn't pop the chat (\(label))")
-        return app
     }
 
     private func launch(_ script: String) -> XCUIApplication {
