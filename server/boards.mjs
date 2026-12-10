@@ -144,7 +144,7 @@ export function parseUpstreamUrl(value, { ports, forbiddenPorts = [] } = {}) {
   if (written !== prefix || canonicalSegments(written) === null) throw new BoardError('upstream path must be written canonically (no . or .. segments, no //)');
   const segments = canonicalSegments(prefix);
   if (!segments || prefix === '/' || !prefix.endsWith('/') || segments.slice(0, -1).some((s) => !s)) throw new BoardError('upstream needs a path prefix such as /board/ (canonical, ending in /)');
-  if (/%/.test(prefix)) throw new BoardError('upstream prefix must not be percent-encoded');
+  if (!/^(\/[A-Za-z0-9._~-]+)+\/$/.test(prefix)) throw new BoardError('upstream prefix segments may use only letters, digits, ".", "_", "~" and "-"');
   if (RESERVED_PREFIXES.some((r) => prefix.startsWith(r) || r.startsWith(prefix))) throw new BoardError(`upstream prefix ${prefix} clashes with a share route`);
   return { origin: `http://${host}:${port}`, host: host.replace(/^\[|\]$/g, ''), port, prefix, url: `http://${host}:${port}${prefix}` };
 }
@@ -159,6 +159,7 @@ export function parseStaticPath(value) {
   const bare = folder ? value.slice(0, -1) : value;
   if (!bare || normalize(bare) !== bare || bare.split('/').includes('..')) throw new BoardError('a static board path must be canonical and inside the data dir');
   if (forbiddenSegments(bare.split('/'))) throw new BoardError('a static board path may not be in state/, .git or a dotfile');
+  if (bare.split('/')[0] !== 'boards' || bare === 'boards') throw new BoardError('a static board lives under boards/ in the data dir (boards/<name>/ or boards/<name>.html)');
   if (!folder && !/\.html?$/i.test(bare)) throw new BoardError('a static board is a folder (ending in /) or an .html file');
   return { path: bare, folder };
 }
@@ -244,7 +245,7 @@ const TYPES = {
  * The file a static board serves for the segments after its prefix, or null. The board's root and every file must
  * resolve inside the data dir and inside the board's own folder; dotfiles, state/ and .git never resolve.
  */
-export function staticFile(dataDir, board, rest) {
+export function staticFile(dataDir, board, rest, privateDirs = []) {
   let root;
   try {
     root = realpathSync(dataDir);
@@ -288,5 +289,15 @@ export function staticFile(dataDir, board, rest) {
     return null;
   }
   if (!stat.isFile()) return null;
+  for (const dir of privateDirs.filter(Boolean)) {
+    let realDir;
+    try {
+      realDir = realpathSync(dir);
+    } catch {
+      continue;
+    }
+    if (inside(target, realDir)) return null;
+  }
+  if (!inside(target, join(root, 'boards'))) return null;
   return { file: target, size: stat.size, mtime: stat.mtime, type: TYPES[extname(target).toLowerCase()] ?? 'application/octet-stream' };
 }

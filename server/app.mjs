@@ -48,7 +48,7 @@ const finitePositive = (value) => (typeof value === 'number' && Number.isFinite(
 // Requests through Tailscale Serve carry Tailscale-User-Login (user devices) or at least proxy
 // headers (tagged devices); only allowed logins get in. Plain localhost requests are local scripts.
 export function authorize(req, allowedLogins) {
-  if (!LOOPBACK.has(req.socket.remoteAddress)) return { ok: false, via: 'network' };
+  if (!LOOPBACK.has(req.socket.remoteAddress) || 'x-pingu-share' in req.headers) return { ok: false, via: 'network' };
   const login = req.headers['tailscale-user-login'];
   const proxied = login !== undefined || PROXY_HEADERS.some((h) => h in req.headers);
   if (!proxied) return { ok: true, via: 'local' };
@@ -1231,6 +1231,7 @@ export function createPingu(config) {
       res.end(body);
     };
     try {
+      if ('x-pingu-share' in req.headers) throw new HttpError(403, 'forbidden');
       if (req.method === 'GET' && url.pathname === '/api/health') {
         return send(200, { ok: true, version: VERSION, hostName: config.hostName ?? hostname(), via: auth.via, user: auth.user ?? null, authorized: auth.ok, paused: runner.paused(), draining: runner.paused() !== null, ...(auth.ok ? { activeRuns: [...runner.active.keys()], runCaps: runCaps(config), sharing: shares.status().on } : {}) });
       }

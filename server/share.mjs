@@ -16,7 +16,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const SESSION_MS = 12 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_LIVE_LINKS = 50;
-const SESSIONS_PER_LINK = 100;
+const SESSIONS_PER_LINK = 500;
+const OPENS_PER_LINK = 30;
+const OPENS_WINDOW_MS = 10 * 60 * 1000;
+const SOCKET_IDLE_MS = 120_000;
+const AUDIT_GENERATIONS = 3;
 const MAX_COOKIES = 8;
 const MAX_QUERY = 4096;
 const FAIL_WINDOW_MS = 10 * 60 * 1000;
@@ -40,7 +44,7 @@ const LOOPBACK = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
 const FORWARD_REQUEST = ['accept', 'accept-language', 'accept-encoding', 'range', 'if-range', 'if-none-match', 'if-modified-since'];
 const KEEP_RESPONSE = ['content-type', 'content-length', 'content-encoding', 'content-range', 'accept-ranges', 'etag', 'last-modified', 'vary'];
 const BARE = 'Not found\n';
-const BOARD_CSP = "frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'";
+const BOARD_CSP = "frame-ancestors 'none'; base-uri 'self'; form-action 'none'; object-src 'none'; worker-src 'none'";
 const HARDENING = {
   'cache-control': 'no-store',
   'referrer-policy': 'no-referrer',
@@ -76,13 +80,13 @@ function ipv6Groups(address) {
   return [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill('0'), ...b].map((g) => g.toLowerCase());
 }
 
-/** The address cut down for the audit log (IPv4 /24, IPv6 /48) and for the limiter (IPv4 whole, IPv6 /64). */
+/** The address cut down for the audit log (IPv4 /24, IPv6 /48) and for the limiter (IPv4 whole, IPv6 /48). */
 export function coarse(address, { forLimit = false } = {}) {
   const v4 = /^(?:::ffff:)?(\d+)\.(\d+)\.(\d+)\.(\d+)$/i.exec(address);
   if (v4) return forLimit ? v4.slice(1).join('.') : `${v4[1]}.${v4[2]}.${v4[3]}.0`;
   if (isIP(address) === 6) {
     const groups = ipv6Groups(address.split('%')[0]);
-    return forLimit ? `${groups.slice(0, 4).join(':')}::/64` : `${groups.slice(0, 3).join(':')}::/48`;
+    return `${groups.slice(0, 3).join(':')}::/48`;
   }
   return 'unknown';
 }
@@ -111,6 +115,8 @@ export class Shares {
     this.inflightTotal = 0;
     this.usedAt = new Map();
     this.viewedAt = new Map();
+    this.opens = new Map();
+    this.openLogged = new Map();
     this.auditFile = join(config.stateDir, 'pingu', 'share-access.jsonl');
     this.sweeper = setInterval(() => this.sweep(), SWEEP_MS);
     this.sweeper.unref();
@@ -151,7 +157,8 @@ export class Shares {
     if (label !== undefined && (typeof label !== 'string' || label.length > 80 || /[\0-\x1f\x7f]/.test(label))) throw new ShareError(400, 'label must be one line of at most 80 characters');
     if (this.store.liveShareLinks(artifactId, iso(this.now())).length >= MAX_LIVE_LINKS) throw new ShareError(409, `this artifact already has ${MAX_LIVE_LINKS} live links; revoke some first`);
     const token = randomBytes(32).toString('base64url');
-    const link = this.store.insertShareLink({ id: newId('shr'), artifactId, tokenHash: sha256(token), label: label?.trim() ?? '', createdBy: by, expiresAt: iso(this.now() + (days ?? DEFAULT_DAYS) * DAY_MS) });
+    const scope = row.kind === 'board' ? row.board?.allow ?? [] : null;
+    const link = this.store.insertShareLink({ id: newId('shr'), artifactId, tokenHash: sha256(token), label: label?.trim() ?? '', createdBy: by, expiresAt: iso(this.now() + (days ?? DEFAULT_DAYS) * DAY_MS), scope });
     this.emitArtifact(artifactId);
     return { share: publicShare(link), url: `${status.origin}/s/${token}` };
   }
@@ -205,6 +212,13 @@ export class Shares {
     const at = this.now();
     const row = this.liveLink(link, at);
     if (!row) return null;
+    const opens = (this.opens.get(link.id) ?? []).filter((t) => at - t < OPENS_WINDOW_MS);
+    if (opens.length >= OPENS_PER_LINK) {
+      this.opens.set(link.id, opens);
+      return { limited: true };
+    }
+    opens.push(at);
+    this.opens.set(link.id, opens);
     const sid = randomBytes(32).toString('base64url');
     const expires = Math.min(at + SESSION_MS, Date.parse(link.expiresAt));
     this.store.insertShareSession({ idHash: sha256(sid), linkId: link.id, expiresAt: iso(expires), keep: SESSIONS_PER_LINK });
@@ -309,11 +323,22 @@ export class Shares {
       if (at - (this.viewedAt.get(idHash) ?? 0) < VIEW_LOG_MS) return;
       this.viewedAt.set(idHash, at);
     }
+    if (event === 'open') {
+      const key = `${link.id} ${coarse(clientAddress(req))}`;
+      if (at - (this.openLogged.get(key) ?? 0) < VIEW_LOG_MS) return;
+      this.openLogged.set(key, at);
+    }
     const line = { at: iso(at), event, linkId: link?.id ?? null, artifactId: link?.artifactId ?? null, addr: coarse(clientAddress(req)), ua: String(req.headers['user-agent'] ?? '').replace(/[\0-\x1f\x7f]/g, ' ').slice(0, 120) };
     try {
       mkdirSync(dirname(this.auditFile), { recursive: true });
       try {
-        if (statSync(this.auditFile).size > AUDIT_MAX_BYTES) renameSync(this.auditFile, `${this.auditFile}.1`);
+        if (statSync(this.auditFile).size > AUDIT_MAX_BYTES) {
+          for (let n = AUDIT_GENERATIONS - 1; n >= 1; n--) {
+            try {
+              renameSync(n === 1 ? this.auditFile : `${this.auditFile}.${n - 1}`, `${this.auditFile}.${n}`);
+            } catch {}
+          }
+        }
       } catch {}
       appendFileSync(this.auditFile, `${JSON.stringify(line)}\n`);
     } catch {
@@ -329,6 +354,9 @@ export class Shares {
       const at = this.now();
       for (const [key, last] of this.viewedAt) if (at - last > VIEW_LOG_MS) this.viewedAt.delete(key);
       for (const [key, bucket] of this.buckets) if (at - bucket.at > 60_000) this.buckets.delete(key);
+      for (const [key, last] of this.usedAt) if (at - last > USED_WRITE_MS) this.usedAt.delete(key);
+      for (const [key, last] of this.openLogged) if (at - last > VIEW_LOG_MS) this.openLogged.delete(key);
+      for (const [key, times] of this.opens) if (!times.some((t) => at - t < OPENS_WINDOW_MS)) this.opens.delete(key);
     } catch {
       console.error('pingu: share sweep failed');
     }
@@ -341,6 +369,13 @@ export class Shares {
 }
 
 const headersFor = (extra = {}) => ({ ...HARDENING, ...extra });
+const scopeOf = (link, board) => {
+  try {
+    return link.scope ? JSON.parse(link.scope) : board.allow;
+  } catch {
+    return [];
+  }
+};
 
 function bare(res, status = 404, extra = {}) {
   if (res.headersSent) return res.destroy();
@@ -365,10 +400,18 @@ export function createShareServer({ config, store, shares, artifacts }) {
     return () => shares.active.delete(key);
   };
 
+  const pages = new Map();
   const serveDocument = (req, res, session, segments) => {
     if (segments.length > 3 || (segments.length === 3 && segments[2] !== '') || segments[1] !== session.link.id) return bare(res);
-    const { content } = artifacts.get(session.row.id);
-    const body = documentPage({ title: session.row.title, markdown: content, updated: updatedText(session.row.updatedAt, config.tz) });
+    const { artifact, content } = artifacts.get(session.row.id);
+    const key = `${artifact.id}\0${artifact.sha}\0${artifact.title}\0${artifact.updatedAt}`;
+    let body = pages.get(key);
+    if (body === undefined) {
+      body = documentPage({ title: artifact.title, markdown: content, updated: updatedText(artifact.updatedAt, config.tz) });
+      for (const old of [...pages.keys()].filter((k) => k.startsWith(`${artifact.id}\0`))) pages.delete(old);
+      if (pages.size >= 32) pages.delete(pages.keys().next().value);
+      pages.set(key, body);
+    }
     shares.audit('view', { link: session.link, req, idHash: session.idHash });
     res.writeHead(200, headersFor({ 'content-type': 'text/html; charset=utf-8', 'content-length': Buffer.byteLength(body), 'content-security-policy': PAGE_CSP }));
     res.end(req.method === 'HEAD' ? undefined : body);
@@ -378,15 +421,32 @@ export function createShareServer({ config, store, shares, artifacts }) {
     const rest = segments.slice(2);
     const board = session.row.board;
     const folder = board.upstream.endsWith('/');
-    if (!allowed(board.allow, rest)) return bare(res);
-    const found = staticFile(config.dataDir, { path: folder ? board.upstream.slice(0, -1) : board.upstream, folder }, rest);
+    if (!allowed(board.allow, rest) || !allowed(scopeOf(session.link, board), rest)) return bare(res);
+    const linkId = session.link.id;
+    if ((shares.inflight.get(linkId) ?? 0) >= INFLIGHT_PER_LINK || shares.inflightTotal >= INFLIGHT_GLOBAL) return bare(res, 503);
+    const found = staticFile(config.dataDir, { path: folder ? board.upstream.slice(0, -1) : board.upstream, folder }, rest, [config.stateDir, dirname(config.dbFile ?? '')]);
     if (!found) return bare(res);
     const html = found.type.startsWith('text/html');
     if (html) shares.audit('view', { link: session.link, req, idHash: session.idHash });
     res.writeHead(200, headersFor({ 'content-type': found.type, 'content-length': found.size, ...(html ? { 'content-security-policy': BOARD_CSP } : {}) }));
     if (req.method === 'HEAD' || !found.size) return res.end();
-    const stop = begin({ linkId: session.link.id, artifactId: session.row.id, idHash: session.idHash, stop: () => res.destroy() });
-    pipeline(createReadStream(found.file), res, () => stop());
+    shares.inflight.set(linkId, (shares.inflight.get(linkId) ?? 0) + 1);
+    shares.inflightTotal++;
+    let released = false;
+    const release = () => {
+      if (released) return;
+      released = true;
+      const n = (shares.inflight.get(linkId) ?? 1) - 1;
+      if (n > 0) shares.inflight.set(linkId, n);
+      else shares.inflight.delete(linkId);
+      shares.inflightTotal = Math.max(0, shares.inflightTotal - 1);
+    };
+    const stop = begin({ linkId, artifactId: session.row.id, idHash: session.idHash, stop: () => res.destroy() });
+    res.setTimeout(UPSTREAM_IDLE_MS, () => res.destroy());
+    pipeline(createReadStream(found.file), res, () => {
+      release();
+      stop();
+    });
   };
 
   const serveProxy = (req, res, session, segments, rawPath, rawQuery) => {
@@ -397,7 +457,7 @@ export function createShareServer({ config, store, shares, artifacts }) {
     } catch {
       return bare(res, 502);
     }
-    if (!covers(up.prefix, rawPath) || !allowed(board.allow, segments)) return bare(res);
+    if (!covers(up.prefix, rawPath) || !allowed(board.allow, segments) || !allowed(scopeOf(session.link, board), segments)) return bare(res);
     const linkId = session.link.id;
     if ((shares.inflight.get(linkId) ?? 0) >= INFLIGHT_PER_LINK || shares.inflightTotal >= INFLIGHT_GLOBAL) return bare(res, 503);
     const headers = { host: `${up.host.includes(':') ? `[${up.host}]` : up.host}:${up.port}`, 'x-pingu-share': '1' };
@@ -422,7 +482,8 @@ export function createShareServer({ config, store, shares, artifacts }) {
       }
     };
     let total;
-    const upstream = httpRequest({ host: up.host, port: up.port, family: up.host.includes(':') ? 6 : 4, method: req.method, path: `${rawPath}${rawQuery}`, headers, agent: false, setHost: false }, (upRes) => {
+    let upstream;
+    const onResponse = (upRes) => {
       clearTimeout(headersTimer);
       const status = upRes.statusCode ?? 502;
       const type = String(upRes.headers['content-type'] ?? '');
@@ -431,9 +492,9 @@ export function createShareServer({ config, store, shares, artifacts }) {
         release();
         stop();
       };
-      if (status >= 400) {
+      if (!(status >= 200 && status < 400)) {
         finish();
-        return bare(res, status >= 500 ? 502 : status === 404 ? 404 : status);
+        return bare(res, status === 404 ? 404 : status >= 400 && status < 500 && [405, 410, 416, 429].includes(status) ? status : 502);
       }
       const out = {};
       for (const name of KEEP_RESPONSE) if (upRes.headers[name] !== undefined) out[name] = upRes.headers[name];
@@ -465,7 +526,23 @@ export function createShareServer({ config, store, shares, artifacts }) {
         release();
         stop();
       });
-    });
+    };
+    try {
+      upstream = httpRequest({ host: up.host, port: up.port, family: up.host.includes(':') ? 6 : 4, method: req.method, path: `${rawPath}${rawQuery}`, headers, agent: false, setHost: false }, (upRes) => {
+        try {
+          onResponse(upRes);
+        } catch {
+          upRes.destroy();
+          release();
+          stop();
+          if (!res.headersSent) bare(res, 502);
+          else res.destroy();
+        }
+      });
+    } catch {
+      release();
+      return bare(res, 502);
+    }
     const stop = begin({
       linkId,
       artifactId: session.row.id,
@@ -521,19 +598,20 @@ export function createShareServer({ config, store, shares, artifacts }) {
     }
     if (segments[0] === 's' && segments.length === 2 && readOnly && !declaresBody) {
       const address = clientAddress(req);
-      if (shares.blocked(address)) return bare(res, 429, { 'retry-after': '60' });
       const opened = shares.redeem(segments[1]);
       if (!opened) {
+        if (shares.blocked(address)) return bare(res, 429, { 'retry-after': '60' });
         shares.failed(address);
         shares.audit('refused', { link: null, req });
         return bare(res);
       }
+      if (opened.limited) return bare(res, 429, { 'retry-after': '60' });
       shares.audit('open', { link: opened.link, req });
       res.writeHead(303, headersFor({ location: opened.path, 'set-cookie': `${COOKIE}=${opened.sid}; Path=${opened.cookiePath}; Max-Age=${opened.maxAge}; HttpOnly; Secure; SameSite=Lax`, 'content-length': 0, 'content-security-policy': "default-src 'none'" }));
       return res.end();
     }
     const session = shares.sessionFor(req.headers.cookie, rawPath);
-    if (!session) return bare(res);
+    if (!session || req.headers['service-worker'] !== undefined) return bare(res);
     if (!readOnly) return bare(res, 405, { allow: 'GET, HEAD' });
     if (declaresBody) return bare(res, 413, { connection: 'close' });
     if (!shares.take(session.link.id)) return bare(res, 429, { 'retry-after': '5' });
@@ -553,6 +631,7 @@ export function createShareServer({ config, store, shares, artifacts }) {
     }
   });
   server.maxConnections = 512;
+  server.setTimeout(SOCKET_IDLE_MS, (socket) => socket.destroy());
   server.maxRequestsPerSocket = 1000;
   server.on('clientError', (_error, socket) => {
     if (socket.writable) socket.end('HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');

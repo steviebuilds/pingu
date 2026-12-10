@@ -23,15 +23,24 @@ export function safeHref(raw) {
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 
+const LOOKAHEAD = 1000;
+
+function findRun(text, run, from) {
+  const limit = Math.min(text.length - run.length, from + LOOKAHEAD);
+  for (let i = from; i <= limit; i++) if (text.startsWith(run, i) && text[i + run.length] !== '`' && text[i - 1] !== '`') return i;
+  return -1;
+}
+
 function findClose(text, from, delim) {
-  for (let i = from; i <= text.length - delim.length; i++) {
+  const limit = Math.min(text.length - delim.length, from + LOOKAHEAD);
+  for (let i = from; i <= limit; i++) {
     if (text[i] === '\\') {
       i++;
       continue;
     }
     if (text[i] === '`') {
-      const run = /^`+/.exec(text.slice(i))[0];
-      const end = text.indexOf(run, i + run.length);
+      const run = /^`+/.exec(text.slice(i, i + 64))[0];
+      const end = findRun(text, run, i + run.length);
       if (end > 0) i = end + run.length - 1;
       continue;
     }
@@ -49,7 +58,8 @@ function findClose(text, from, delim) {
 
 function bracketEnd(text, open) {
   let depth = 0;
-  for (let i = open; i < text.length; i++) {
+  const limit = Math.min(text.length, open + LOOKAHEAD);
+  for (let i = open; i < limit; i++) {
     if (text[i] === '\\') i++;
     else if (text[i] === '[') depth++;
     else if (text[i] === ']' && --depth === 0) return i;
@@ -59,7 +69,8 @@ function bracketEnd(text, open) {
 
 function parenEnd(text, open) {
   let depth = 0;
-  for (let i = open; i < text.length; i++) {
+  const limit = Math.min(text.length, open + LOOKAHEAD);
+  for (let i = open; i < limit; i++) {
     if (text[i] === '\\') i++;
     else if (text[i] === '(') depth++;
     else if (text[i] === ')' && --depth === 0) return i;
@@ -83,7 +94,7 @@ export function renderInline(text, { links = true } = {}) {
   let i = 0;
   while (i < text.length) {
     const ch = text[i];
-    const rest = text.slice(i);
+    const rest = '<hH*_~ '.includes(ch) ? text.slice(i, i + LOOKAHEAD * 2) : '';
     if (ch === '\\' && PUNCT.test(text[i + 1] ?? '')) {
       out += escapeHtml(text[i + 1]);
       i += 2;
@@ -95,9 +106,9 @@ export function renderInline(text, { links = true } = {}) {
       continue;
     }
     if (ch === '`') {
-      const run = /^`+/.exec(rest)[0];
-      const end = text.indexOf(run, i + run.length);
-      if (end > 0 && text[end + run.length] !== '`') {
+      const run = /^`+/.exec(text.slice(i, i + 64))[0];
+      const end = findRun(text, run, i + run.length);
+      if (end > 0) {
         let code = text.slice(i + run.length, end).replace(/\n/g, ' ');
         if (/^ .* $/.test(code) && code.trim()) code = code.slice(1, -1);
         out += `<code>${escapeHtml(code)}</code>`;
@@ -334,7 +345,7 @@ function renderBlocks(lines, depth = 0) {
       i += 2;
       const rows = [];
       while (i < lines.length && lines[i].trim() && lines[i].includes('|')) rows.push(cells(lines[i++]));
-      const cell = (tag, text, n) => `<${tag}${aligns[n] ? ` style="text-align:${aligns[n]}"` : ''}>${renderInline(text ?? '')}</${tag}>`;
+      const cell = (tag, text, n) => `<${tag}${aligns[n] ? ` class="al-${aligns[n]}"` : ''}>${renderInline(text ?? '')}</${tag}>`;
       out.push(
         `<div class="table"><table>\n<thead><tr>${head.map((c, n) => cell('th', c, n)).join('')}</tr></thead>\n<tbody>\n${rows
           .map((r) => `<tr>${head.map((_, n) => cell('td', r[n], n)).join('')}</tr>`)
@@ -371,7 +382,7 @@ blockquote{border-left:3px solid var(--quote);margin-left:0;padding-left:14px;co
 ul,ol{padding-left:1.5em}li+li{margin-top:.2em}li.task{list-style:none;margin-left:-1.3em}li.task input{margin:0 .4em 0 0}
 hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 .table{overflow-x:auto}table{border-collapse:collapse;min-width:50%}th,td{border:1px solid var(--line);padding:6px 10px;vertical-align:top}th{background:var(--code);text-align:left}
-.img{color:var(--muted);font-style:italic}
+.img{color:var(--muted);font-style:italic}.al-left{text-align:left}.al-center{text-align:center}.al-right{text-align:right}
 @media (max-width:600px){body{font-size:16px}main{padding:24px 16px 56px}.title{font-size:1.6rem}}`;
 
 export const PAGE_STYLE_HASH = `sha256-${createHash('sha256').update(CSS).digest('base64')}`;

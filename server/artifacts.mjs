@@ -243,9 +243,22 @@ export class Artifacts {
     } catch {
       throw new BoardError(`static board path ${path} does not exist in the data dir`);
     }
-    const inside = relative(root, real);
-    if (!inside || inside.startsWith('..') || isAbsolute(inside)) throw new BoardError('static board path resolves outside the data dir');
-    if (inside.split(sep).some((s) => s === 'state' || s.startsWith('.'))) throw new BoardError('static board path resolves into state/, .git or a dotfile');
+    const within = (child, parent) => {
+      const rel = relative(parent, child);
+      return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+    };
+    const boards = join(root, 'boards');
+    if (real === boards || !within(real, boards)) throw new BoardError('static board path must resolve inside boards/ in the data dir');
+    if (relative(root, real).split(sep).some((s) => s === 'state' || s.startsWith('.'))) throw new BoardError('static board path resolves into state/, .git or a dotfile');
+    for (const dir of [this.config.stateDir, dirname(this.config.dbFile ?? '')].filter(Boolean)) {
+      let realDir;
+      try {
+        realDir = realpathSync(dir);
+      } catch {
+        continue;
+      }
+      if (within(realDir, real) || within(real, realDir)) throw new BoardError('static board path overlaps the state directory');
+    }
   }
 
   createBoard({ title, id, bot, upstream, viewUrl, allow, shareable, source, by }) {

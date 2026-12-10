@@ -194,7 +194,7 @@ test('old apps can list and open a board; it refuses writes and has no versions'
   assert.equal(list.find((a) => a.kind === 'doc').shareable, true);
   const opened = await s.api('GET', `/api/artifacts/${made.id}`);
   assert.match(opened.body.content, /live board/);
-  assert.match(opened.body.content, /pingu-box\.example\.ts\.net:7471\/board\/plan/);
+  assert.match(opened.body.content, /pingu-box\.example\.com:7471\/board\/plan/);
   const put = await s.api('PUT', `/api/artifacts/${made.id}`, { content: 'x', baseVersion: 1 });
   assert.equal(put.status, 400);
   assert.match(put.body.error, /board/);
@@ -238,7 +238,7 @@ test('sharing is off until the base URL is set, and link options are checked', a
   assert.equal((await s.api('POST', `/api/artifacts/${a.id}/shares`, { label: 'a\nb' })).status, 400);
   assert.equal((await s.api('POST', '/api/artifacts/nope/shares', {})).status, 404);
   const made = await share(a.id, { label: 'For Northwind', days: 30 });
-  assert.match(made.url, /^https:\/\/pingu-box\.example\.ts\.net:8443\/s\/[A-Za-z0-9_-]{43}$/);
+  assert.match(made.url, /^https:\/\/pingu-box\.example\.com:8443\/s\/[A-Za-z0-9_-]{43}$/);
   assert.equal(made.share.label, 'For Northwind');
   assert.ok(Math.abs(Date.parse(made.share.expiresAt) - Date.now() - 30 * 86_400_000) < 60_000);
   assert.ok(Math.abs(Date.parse((await share(a.id)).share.expiresAt) - Date.now() - 7 * 86_400_000) < 60_000, 'default 7 days');
@@ -456,24 +456,76 @@ test('event streams pass through with a cap per link', async (t) => {
   assert.deepEqual(statuses, [200, 200, 200, 200, 503]);
 });
 
-test('failed link attempts are limited per address and globally; requests per link are capped', async (t) => {
+test('failed link attempts are limited per address and globally, a valid link always opens, and use per link is capped', async (t) => {
   const { s, doc, share, get } = await setup(t);
   const a = await doc();
   const good = await share(a.id);
   const from = (addr) => ({ headers: { 'x-forwarded-for': `198.51.100.1, ${addr}` } });
   for (let i = 0; i < 10; i++) assert.equal((await get(`/s/${'B'.repeat(43)}`, null, from('203.0.113.7'))).status, 404);
-  assert.equal((await get(`/s/${good.token}`, null, from('203.0.113.7'))).status, 429, 'blocked address, even with a good token');
-  assert.equal((await get(`/s/${good.token}`, null, from('203.0.113.8'))).status, 303, 'other addresses still work');
-  for (let i = 0; i < 115; i++) await get(`/s/${'C'.repeat(43)}`, null, from(`192.0.2.${i}`));
-  assert.equal((await get(`/s/${good.token}`, null, from('203.0.113.9'))).status, 429, 'global limit');
+  assert.equal((await get(`/s/${'B'.repeat(43)}`, null, from('203.0.113.7'))).status, 429, 'blocked address');
+  assert.equal((await get(`/s/${'B'.repeat(43)}`, null, from('203.0.113.8'))).status, 404, 'other addresses are not blocked');
+  assert.equal((await get(`/s/${good.token}`, null, from('203.0.113.7'))).status, 303, 'a valid link is never refused');
+  for (let i = 0; i < 120; i++) await get(`/s/${'C'.repeat(43)}`, null, from(`192.0.2.${i % 200}`));
+  assert.equal((await get(`/s/${'D'.repeat(43)}`, null, from('203.0.113.9'))).status, 429, 'global limit');
+  assert.equal((await get(`/s/${good.token}`, null, from('203.0.113.9'))).status, 303, 'a valid link is never refused');
   s.pingu.shares.globalFails = { minute: 0, count: 0 };
 
-  const { pair, location } = await (async () => {
-    const res = await get(`/s/${good.token}`, null, from('203.0.113.10'));
-    return { pair: res.headers['set-cookie'][0].split(';')[0], location: res.headers.location };
-  })();
-  const results = await Promise.all(Array.from({ length: 420 }, () => get(location, pair)));
-  assert.ok(results.some((r) => r.status === 429), 'per-link rate limit');
+  const other = await share(a.id);
+  const opens = [];
+  for (let i = 0; i < 31; i++) opens.push((await get(`/s/${other.token}`, null, from(`203.0.113.${20 + (i % 5)}`))).status);
+  assert.deepEqual([opens.filter((x) => x === 303).length, opens.at(-1)], [30, 429], 'opens per link are capped');
+
+  const res = await get(`/s/${good.token}`, null, from('203.0.113.10'));
+  const pair = res.headers['set-cookie'][0].split(';')[0];
+  const frozen = Date.now();
+  s.pingu.shares.now = () => frozen;
+  const results = await Promise.all(Array.from({ length: 420 }, () => get(res.headers.location, pair)));
+  assert.equal(results.filter((r) => r.status === 200).length, 400, 'burst of 400, then 429');
+  assert.ok(results.some((r) => r.status === 429));
+});
+
+test('review fixes: odd upstream statuses, proxied API calls, cookie-breaking prefixes, widened allow lists, static paths', async (t) => {
+  const { s, up, board, share, open, get, sharePort } = await setup(t);
+  const odd = createServer();
+  odd.on('connection', (socket) => socket.once('data', () => socket.end('HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n')));
+  await new Promise((r) => odd.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => odd.close(r)));
+  s.config.boardUpstreams = `${up.port},${odd.address().port}`;
+  const oddBoard = await s.api('POST', '/api/artifacts', { kind: 'board', title: 'Odd', upstream: `http://127.0.0.1:${odd.address().port}/odd/`, viewUrl: 'https://example.com/', allow: ['/odd/**'], shareable: true });
+  const oddOpen = await open((await share(oddBoard.body.artifact.id)).token);
+  assert.equal((await get('/odd/x', oddOpen.pair)).status, 502);
+  assert.equal((await s.api('GET', '/api/health')).status, 200, 'the server is still up');
+
+  const proxied = await fetch(`${s.url}/api/health`, { headers: { 'x-pingu-share': '1' } });
+  assert.equal(proxied.status, 403, 'the API refuses anything that came through a share proxy');
+  assert.equal((await fetch(`${s.url}/api/artifacts`, { headers: { 'x-pingu-share': '1' } })).status, 403);
+
+  for (const prefix of ['/x;Path=/;SameSite=None;y/', '/a=b/', '/a,b/', "/a'b/", '/a%20b/']) {
+    const res = await s.api('POST', '/api/artifacts', { kind: 'board', title: 'Bad prefix', upstream: `http://127.0.0.1:${up.port}${prefix}`, viewUrl: 'https://example.com/' });
+    assert.equal(res.status, 400, prefix);
+  }
+
+  const b = await board({ allow: ['/board', '/board/plan'] });
+  const link = await open((await share(b.id)).token);
+  assert.equal((await get('/board/data.json', link.pair)).status, 404);
+  assert.equal((await s.api('PATCH', `/api/artifacts/${b.id}`, { allow: ['/board/**'] })).status, 200);
+  assert.equal((await get('/board/data.json', link.pair)).status, 404, 'an existing link keeps the allow list it was made with');
+  assert.equal((await get('/board/plan', link.pair)).status, 200);
+  const fresh = await open((await share(b.id)).token);
+  assert.equal((await get('/board/data.json', fresh.pair)).status, 200, 'a new link gets the wider list');
+  await s.api('PATCH', `/api/artifacts/${b.id}`, { allow: ['/board'] });
+  assert.equal((await get('/board/plan', fresh.pair)).status, 404, 'narrowing applies to existing links at once');
+
+  mkdirSync(join(s.dataDir, 'artifacts'), { recursive: true });
+  mkdirSync(join(s.dataDir, 'boards', 'x'), { recursive: true });
+  symlinkSync(s.stateDir, join(s.dataDir, 'boards', 'state-link'));
+  for (const upstream of ['artifacts/', 'state/', 'boards/', 'boards/state-link/', 'roles/']) {
+    const res = await s.api('POST', '/api/artifacts', { kind: 'board', title: 'Static', upstream, viewUrl: 'https://example.com/' });
+    assert.equal(res.status, 400, `${upstream}: ${JSON.stringify(res.body)}`);
+  }
+  assert.equal((await s.api('POST', '/api/artifacts', { kind: 'board', title: 'Static', upstream: 'boards/x/', viewUrl: 'https://example.com/' })).status, 201);
+  assert.equal((await raw(sharePort, { path: '/robots.txt', headers: { 'service-worker': 'script' } })).status, 200);
+  assert.equal((await get('/board', fresh.pair, { headers: { 'service-worker': 'script' } })).status, 404, 'no service workers');
 });
 
 test('tokens are stored only as hashes and never logged; uses are audited without them', async (t) => {
@@ -553,7 +605,7 @@ test('pingu-artifact registers boards and manages share links', async (t) => {
   assert.deepEqual([shown.artifact.kind, shown.artifact.allow, shown.artifact.shareable], ['board', ['/board', '/board/plan'], true]);
   const shared = await cli(['share', 'acme-board', '--days', '2', '--label', 'Northwind']);
   assert.equal(shared.code, 0, shared.stderr);
-  assert.match(shared.stdout.trim(), /^https:\/\/pingu-box\.example\.ts\.net:8443\/s\/[A-Za-z0-9_-]{43}$/);
+  assert.match(shared.stdout.trim(), /^https:\/\/pingu-box\.example\.com:8443\/s\/[A-Za-z0-9_-]{43}$/);
   const listed = await cli(['shares', 'acme-board']);
   const linkId = listed.stdout.split('\t')[0];
   assert.match(linkId, /^shr_/);

@@ -13,7 +13,7 @@ A board has no Markdown and no history. Pingu stores where it lives and what you
 
 | Field | What |
 |---|---|
-| `upstream` | Where the server reaches it: a loopback URL with a path prefix, `http://127.0.0.1:<port>/<prefix>/`, on a port listed in `PINGU_BOARD_UPSTREAMS`; or a folder (ending in `/`) or an `.html` file inside the data dir. |
+| `upstream` | Where the server reaches it: a loopback URL with a path prefix, `http://127.0.0.1:<port>/<prefix>/`, on a port listed in `PINGU_BOARD_UPSTREAMS`; or a folder (ending in `/`) or an `.html` file under `boards/` in the data dir. |
 | `viewUrl` | The address your apps open (usually the board's own `tailscale serve` URL). You keep full use of the board there, buttons included. |
 | `allow` | The paths a share link may show (see below). Static boards default to `/**`. |
 | `shareable` | Whether share links can be made for it. Off by default for boards; a proxied board needs an `allow` list first. |
@@ -30,12 +30,18 @@ pingu-artifact create --kind board --title "Northwind plan" \
 ```
 
 `PATCH /api/artifacts/:id` changes `title`, `bot`, `archived`, `viewUrl`, `upstream`, `allow`, `shareable` and `source`.
-Changing the upstream, turning `shareable` off, archiving or deleting revokes every share link of the board.
+Changing the upstream, turning `shareable` off, archiving or deleting revokes every share link of the board. Each link
+keeps the allow list the board had when the link was made: narrowing the list applies to existing links at once,
+widening it applies only to links made afterwards.
 
 ### Upstream rules
 
 - Loopback only: `127.0.0.1`, `[::1]` or `localhost` (stored as `127.0.0.1`). Any other host, `https`, user info, a
-  query or fragment, a root or non-canonical prefix is refused.
+  query or fragment, a root or non-canonical prefix is refused. Prefix segments may use only letters, digits, `.`,
+  `_`, `~` and `-`.
+- A static board lives under `boards/` in the data dir and may not overlap the state directory.
+- The API refuses every request that carries `X-Pingu-Share` (the header the share proxy adds), so even a misconfigured
+  board pointed at another Pingu on the host can't use it.
 - The port must be in `PINGU_BOARD_UPSTREAMS` and must not be Pingu's own API or share port. The list is re-read from
   `pingu.env` on every request, so removing a port takes effect at once.
 - Prefixes of two boards may not overlap, and may not start with a path the share listener uses (`/s/`, `/d/`, `/b/`,
@@ -100,7 +106,7 @@ token.
   about the instance is shown: no host name, path, bot, version history or side chat.
 - **Boards** are proxied read-only at their own path prefix: `GET` and `HEAD` only (anything else is 405 before it
   reaches the board), only paths in the board's `allow` list, no cookies, `Authorization` or forwarded headers sent to
-  the board, the board's own cookies and server headers dropped, and its error pages replaced by plain ones. Event
+  the board, the board's own cookies and server headers dropped, its error pages replaced by plain ones, and no service worker may be registered. Event
   streams pass through for live reload. Each request carries `X-Pingu-Share: 1`, so a board can hide its own buttons
   or details from viewers.
 - Every revocation, expiry, archive or delete works on the next request and cuts open streams.
@@ -130,19 +136,21 @@ admin data, must not be on the list. If a board cannot be shown read-only withou
 |---|---|
 | Failed link openings, per address | 10 per 10 minutes, then blocked for 1 minute, doubling up to 1 hour (429) |
 | Failed link openings, everyone | 120 per minute (429) |
+| Openings per link | 30 per 10 minutes (429) |
 | Requests per link | 20 per second, bursts of 400 (429) |
 | At once per link | 24 proxied requests, 4 event streams (503) |
 | Server | 512 connections, 256 upstream requests at once; 16 KiB of headers; 10 s for headers |
 | Upstream | 10 s to answer, 60 s idle, 10 minutes per response (event streams: until the session ends) |
-| Sessions | 100 per link (the oldest go first) |
+| Sessions | 500 per link (the oldest go first) |
+| Idle connections | closed after 2 minutes; a download that stalls for 60 s is cut |
 
-Behind `tailscale serve` or Funnel every request comes from loopback; the server then takes the client address from the
+A link that works is never refused by the failure limits: they only slow down guessing. Behind `tailscale serve` or Funnel every request comes from loopback; the server then takes the client address from the
 right-most `X-Forwarded-For` entry (the one Tailscale adds), and only when the peer is loopback.
 
 ### Audit
 
 Each use is a line in `<state>/pingu/share-access.jsonl`: `{ at, event, linkId, artifactId, addr, ua }`, where
-`event` is `open` (a link was opened), `view` (a page was loaded, at most once a minute per session) or `refused` (a
+`event` is `open` (a link was opened; at most once a minute per link and address), `view` (a page was loaded, at most once a minute per session) or `refused` (a
 link that doesn't work was tried), `addr` is cut to its /24 (IPv4) or /48 (IPv6) and `ua` to 120 characters. Tokens and
-session ids are never written to the log, the database or the server's output. The file rolls over at 5 MB
-(`share-access.jsonl.1`). `GET /api/artifacts/:id/shares` shows each link's `lastUsedAt` and `useCount`.
+session ids are never written to the log, the database or the server's output. The file rolls over at 5 MB, keeping two older files
+(`share-access.jsonl.1`, `.2`). `GET /api/artifacts/:id/shares` shows each link's `lastUsedAt` and `useCount`.

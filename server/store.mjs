@@ -122,7 +122,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS share_links (
         id TEXT PRIMARY KEY, artifactId TEXT NOT NULL, tokenHash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '',
         createdBy TEXT NOT NULL, createdAt TEXT NOT NULL, expiresAt TEXT NOT NULL, revokedAt TEXT, lastUsedAt TEXT,
-        useCount INTEGER NOT NULL DEFAULT 0
+        useCount INTEGER NOT NULL DEFAULT 0, scope TEXT
       );
       CREATE INDEX IF NOT EXISTS share_links_artifact ON share_links (artifactId);
       CREATE TABLE IF NOT EXISTS share_sessions (
@@ -210,8 +210,8 @@ export class Store {
     return this.getArtifactRow(id);
   }
 
-  insertShareLink({ id, artifactId, tokenHash, label, createdBy, expiresAt }) {
-    this.db.prepare('INSERT INTO share_links (id, artifactId, tokenHash, label, createdBy, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, artifactId, tokenHash, label, createdBy, now(), expiresAt);
+  insertShareLink({ id, artifactId, tokenHash, label, createdBy, expiresAt, scope = null }) {
+    this.db.prepare('INSERT INTO share_links (id, artifactId, tokenHash, label, createdBy, createdAt, expiresAt, scope) VALUES (?, ?, ?, ?, ?, ?, ?, ?)').run(id, artifactId, tokenHash, label, createdBy, now(), expiresAt, scope ? JSON.stringify(scope) : null);
     return this.shareLink(id);
   }
 
