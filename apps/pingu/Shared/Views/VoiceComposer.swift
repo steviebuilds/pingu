@@ -278,13 +278,11 @@ struct VoiceSendButton: View {
                 .background(Color.accentFill, in: Circle())
             #else
             Image(systemName: "arrow.up")
-                .roundGlyph(weight: .bold)
+                .roundGlyph(macSize: 13, weight: .bold)
             #endif
         }
         #if os(macOS)
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.circle)
-        .tint(Color.accentFill)
+        .buttonStyle(CircleButtonStyle())
         .keyboardShortcut(.defaultAction)
         .help("Send (Return)")
         #else
@@ -394,11 +392,9 @@ struct VoiceMicClickButton: View {
             model.clickToRecord()
         } label: {
             Image(systemName: "mic.fill")
-                .roundGlyph(weight: .bold)
+                .roundGlyph(macSize: 13, weight: .bold)
         }
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.circle)
-        .tint(Color.accentFill)
+        .buttonStyle(CircleButtonStyle())
         .help("Record a voice note")
         .accessibilityLabel("Record voice note")
         .overlay(alignment: .topTrailing) {

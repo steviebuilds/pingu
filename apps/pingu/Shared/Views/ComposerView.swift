@@ -9,6 +9,8 @@ struct ComposerView: View {
     var onSent: () -> Void = {}
 
     @Environment(AppStore.self) private var store
+    @Environment(\.chatColumnWidth) private var columnWidth
+    @Environment(\.colorScheme) private var colorScheme
     @State private var text = ""
     @State private var inputHeight: CGFloat = 22
     @State private var newModel: String?
@@ -237,20 +239,28 @@ struct ComposerView: View {
             }
             controls
         }
-        .padding(.horizontal, 14)
+        .padding(.leading, 12)
+        .padding(.trailing, 10)
         .padding(.top, voice.isActive ? 10 : 12)
         .padding(.bottom, 10)
-        .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-        // Glass on a white page nearly disappears in light mode; a hairline keeps the edge.
-        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-        .frame(maxWidth: ChatMetrics.maxColumnWidth + 20)
-        .padding(.horizontal, 16)
+        .background(Color.raisedSurface, in: RoundedRectangle(cornerRadius: Radius.composer, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.composer, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 16, y: 4)
+        .frame(maxWidth: columnWidth ?? ChatMetrics.maxColumnWidth)
+        .padding(.horizontal, columnWidth == nil ? 24 : 0)
         .padding(.top, 6)
-        .padding(.bottom, 14)
+        .padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        // Glass shows what is behind it, so the messages scrolling past read through the card. The strip is
-        // solid in the page colour (as on iPhone), which is what is behind it at rest anyway.
-        .background(alignment: .bottom) { Rectangle().fill(.background).ignoresSafeArea(edges: .bottom) }
+        .background(alignment: .top) {
+            VStack(spacing: 0) {
+                LinearGradient(colors: [Color.chatSurface.opacity(0), Color.chatSurface], startPoint: .top, endPoint: .bottom)
+                    .frame(height: 24)
+                Color.chatSurface
+            }
+            .padding(.top, -18)
+            .ignoresSafeArea(edges: .bottom)
+            .allowsHitTesting(false)
+        }
         #endif
     }
 
@@ -396,13 +406,11 @@ struct ComposerView: View {
                         .background(Color.red, in: Circle())
                     #else
                     Image(systemName: "stop.fill")
-                        .roundGlyph(macSize: 12, weight: .bold, textStyle: .footnote)
+                        .roundGlyph(macSize: 11, weight: .bold, textStyle: .footnote)
                     #endif
                 }
                 #if os(macOS)
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .tint(.red)
+                .buttonStyle(CircleButtonStyle(fill: .red))
                 #else
                 .buttonStyle(.plain)
                 #endif
@@ -445,13 +453,11 @@ struct ComposerView: View {
                 .background(canSend ? Color.accentFill : Color.secondary.opacity(0.55), in: Circle())
             #else
             Image(systemName: "arrow.up")
-                .roundGlyph(weight: .bold)
+                .roundGlyph(macSize: 13, weight: .bold)
             #endif
         }
         #if os(macOS)
-        .buttonStyle(.glassProminent)
-        .buttonBorderShape(.circle)
-        .tint(Color.accentFill)
+        .buttonStyle(CircleButtonStyle())
         #else
         .buttonStyle(.plain)
         #endif
@@ -493,10 +499,10 @@ struct ComposerView: View {
         } label: {
             Image(systemName: "paperclip")
                 .font(.system(size: 14, weight: .medium))
-                .frame(width: 26, height: 26)
-                .contentShape(Rectangle())
+                .frame(width: 28, height: 28)
+                .quietControl()
         }
-        .buttonStyle(.borderless)
+        .buttonStyle(.plain)
         .help("Attach files, or paste or drop them")
         #endif
     }
@@ -549,7 +555,7 @@ struct ComposerView: View {
             }
             .pickerStyle(.inline)
         } label: {
-            MenuChip(icon: "cpu", title: store.modelLabel(currentModel))
+            MenuChip(title: store.modelLabel(currentModel))
         }
         .menuStyle(.button)
         .composerControlStyle()
@@ -567,7 +573,7 @@ struct ComposerView: View {
             }
             .pickerStyle(.inline)
         } label: {
-            MenuChip(icon: "brain", title: Labels.effort(currentEffort))
+            MenuChip(title: Labels.effort(currentEffort))
         }
         .menuStyle(.button)
         .composerControlStyle()
@@ -589,17 +595,13 @@ struct ComposerView: View {
             #else
             HStack(spacing: 3) {
                 Image(systemName: currentFast ? "bolt.fill" : "bolt")
-                    .imageScale(.small)
-                #if os(macOS)
+                    .font(.system(size: 11, weight: .semibold))
                 Text("Fast").lineLimit(1).fixedSize()
-                #endif
             }
-            .font(.callout)
-            .foregroundStyle(currentFast ? Color.brand : Color.secondary)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 4)
-            .background(currentFast ? AnyShapeStyle(Color.brand.opacity(0.15)) : AnyShapeStyle(.clear), in: Capsule())
-            .contentShape(Capsule())
+            .font(.system(size: TypeScale.body, weight: .medium))
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .quietControl(on: currentFast)
             #endif
         }
         .composerControlStyle()
@@ -724,15 +726,11 @@ private struct ComposerFade: View {
 #endif
 
 private struct MenuChip: View {
-    let icon: String
     let title: String
 
     var body: some View {
+        #if os(iOS)
         HStack(spacing: 4) {
-            #if os(macOS)
-            Image(systemName: icon)
-                .imageScale(.small)
-            #endif
             Text(title)
                 .lineLimit(1)
             Image(systemName: "chevron.down")
@@ -741,12 +739,16 @@ private struct MenuChip: View {
         .font(.callout)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 6)
-        #if os(iOS)
         .frame(minHeight: side)
-        #else
-        .padding(.vertical, 5)
-        #endif
         .contentShape(Capsule())
+        #else
+        Text("\(title) \(Image(systemName: "chevron.down"))")
+            .lineLimit(1)
+        .font(.system(size: TypeScale.body, weight: .medium))
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .quietControl()
+        #endif
     }
 
     #if os(iOS)
