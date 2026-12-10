@@ -23,7 +23,7 @@ export function safeHref(raw) {
 const PUNCT = /[!"#$%&'()*+,\-./:;<=>?@[\\\]^_`{|}~]/;
 const WORD = /[\p{L}\p{N}]/u;
 
-const LOOKAHEAD = 1000;
+const LOOKAHEAD = 200;
 
 function findRun(text, run, from) {
   const limit = Math.min(text.length - run.length, from + LOOKAHEAD);
@@ -382,19 +382,19 @@ blockquote{border-left:3px solid var(--quote);margin-left:0;padding-left:14px;co
 ul,ol{padding-left:1.5em}li+li{margin-top:.2em}li.task{list-style:none;margin-left:-1.3em}li.task input{margin:0 .4em 0 0}
 hr{border:0;border-top:1px solid var(--line);margin:2em 0}
 .table{overflow-x:auto}table{border-collapse:collapse;min-width:50%}th,td{border:1px solid var(--line);padding:6px 10px;vertical-align:top}th{background:var(--code);text-align:left}
-.img{color:var(--muted);font-style:italic}.al-left{text-align:left}.al-center{text-align:center}.al-right{text-align:right}
+.img{color:var(--muted);font-style:italic}pre.plain{white-space:pre-wrap;background:none;padding:0;font:15px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace}.al-left{text-align:left}.al-center{text-align:center}.al-right{text-align:right}
 @media (max-width:600px){body{font-size:16px}main{padding:24px 16px 56px}.title{font-size:1.6rem}}`;
 
 export const PAGE_STYLE_HASH = `sha256-${createHash('sha256').update(CSS).digest('base64')}`;
 export const PAGE_CSP = `default-src 'none'; style-src '${PAGE_STYLE_HASH}'; img-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`;
 
 /** The whole share page for one document: title, "Updated <date>", the rendered content. No script, no external requests. */
-export function documentPage({ title, markdown, updated }) {
+export function documentPage({ title, markdown, updated, plain = false }) {
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="robots" content="noindex,nofollow"><title>${escapeHtml(title)}</title><style>${CSS}</style></head>
 <body><main><header><h1 class="title">${escapeHtml(title)}</h1><p class="meta">Updated ${escapeHtml(updated)}</p></header>
 <article>
-${renderMarkdown(markdown)}
+${plain ? `<pre class="plain">${escapeHtml(markdown)}</pre>` : renderMarkdown(markdown)}
 </article></main></body></html>
 `;
 }

@@ -17,7 +17,9 @@ const SESSION_MS = 12 * 60 * 60 * 1000;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const MAX_LIVE_LINKS = 50;
 const SESSIONS_PER_LINK = 500;
-const OPENS_PER_LINK = 30;
+const OPENS_PER_LINK = 300;
+const OPENS_PER_ADDRESS = 10;
+const MAX_RENDER_BYTES = 256 * 1024;
 const OPENS_WINDOW_MS = 10 * 60 * 1000;
 const SOCKET_IDLE_MS = 120_000;
 const AUDIT_GENERATIONS = 3;
@@ -204,7 +206,7 @@ export class Shares {
     return row.kind === 'board' ? sharePrefix(row) : `/d/${link.id}/`;
   }
 
-  redeem(token) {
+  redeem(token, address = '') {
     const candidate = String(token).slice(0, 128);
     const hash = sha256(candidate);
     const link = this.store.shareLinkByHash(hash);
@@ -212,13 +214,12 @@ export class Shares {
     const at = this.now();
     const row = this.liveLink(link, at);
     if (!row) return null;
-    const opens = (this.opens.get(link.id) ?? []).filter((t) => at - t < OPENS_WINDOW_MS);
-    if (opens.length >= OPENS_PER_LINK) {
-      this.opens.set(link.id, opens);
-      return { limited: true };
-    }
-    opens.push(at);
-    this.opens.set(link.id, opens);
+    const recent = (key) => (this.opens.get(key) ?? []).filter((t) => at - t < OPENS_WINDOW_MS);
+    const byLink = recent(link.id);
+    const byAddress = recent(`${link.id} ${coarse(address)}`);
+    if (byLink.length >= OPENS_PER_LINK || byAddress.length >= OPENS_PER_ADDRESS) return { limited: true };
+    this.opens.set(link.id, [...byLink, at]);
+    this.opens.set(`${link.id} ${coarse(address)}`, [...byAddress, at]);
     const sid = randomBytes(32).toString('base64url');
     const expires = Math.min(at + SESSION_MS, Date.parse(link.expiresAt));
     this.store.insertShareSession({ idHash: sha256(sid), linkId: link.id, expiresAt: iso(expires), keep: SESSIONS_PER_LINK });
@@ -349,7 +350,18 @@ export class Shares {
   sweep() {
     try {
       this.store.pruneShareSessions(iso(this.now()));
-      for (const entry of this.active.values()) if (!this.sessionLive(entry.idHash, entry.linkId)) entry.stop();
+      const now = this.now();
+      for (const entry of this.active.values()) {
+        if (!this.sessionLive(entry.idHash, entry.linkId)) {
+          entry.stop();
+          continue;
+        }
+        const written = entry.res?.socket?.bytesWritten;
+        if (entry.res && !entry.streaming && written !== undefined) {
+          if (written !== entry.written) Object.assign(entry, { written, progressAt: now });
+          else if (now - (entry.progressAt ?? now) > UPSTREAM_IDLE_MS) entry.stop();
+        }
+      }
       this.pruneFails();
       const at = this.now();
       for (const [key, last] of this.viewedAt) if (at - last > VIEW_LOG_MS) this.viewedAt.delete(key);
@@ -407,7 +419,7 @@ export function createShareServer({ config, store, shares, artifacts }) {
     const key = `${artifact.id}\0${artifact.sha}\0${artifact.title}\0${artifact.updatedAt}`;
     let body = pages.get(key);
     if (body === undefined) {
-      body = documentPage({ title: artifact.title, markdown: content, updated: updatedText(artifact.updatedAt, config.tz) });
+      body = documentPage({ title: artifact.title, markdown: content, updated: updatedText(artifact.updatedAt, config.tz), plain: Buffer.byteLength(content) > MAX_RENDER_BYTES });
       for (const old of [...pages.keys()].filter((k) => k.startsWith(`${artifact.id}\0`))) pages.delete(old);
       if (pages.size >= 32) pages.delete(pages.keys().next().value);
       pages.set(key, body);
@@ -441,8 +453,7 @@ export function createShareServer({ config, store, shares, artifacts }) {
       else shares.inflight.delete(linkId);
       shares.inflightTotal = Math.max(0, shares.inflightTotal - 1);
     };
-    const stop = begin({ linkId, artifactId: session.row.id, idHash: session.idHash, stop: () => res.destroy() });
-    res.setTimeout(UPSTREAM_IDLE_MS, () => res.destroy());
+    const stop = begin({ linkId, artifactId: session.row.id, idHash: session.idHash, res, progressAt: shares.now(), stop: () => res.destroy() });
     pipeline(createReadStream(found.file), res, () => {
       release();
       stop();
@@ -518,6 +529,8 @@ export function createShareServer({ config, store, shares, artifacts }) {
         shares.streams.set(linkId, (shares.streams.get(linkId) ?? 0) + 1);
         clearTimeout(total);
         upstream.setTimeout(0);
+        req.socket.setTimeout(0);
+        entry.streaming = true;
       }
       const html = /^text\/html/i.test(type);
       if (html) shares.audit('view', { link: session.link, req, idHash: session.idHash });
@@ -543,16 +556,19 @@ export function createShareServer({ config, store, shares, artifacts }) {
       release();
       return bare(res, 502);
     }
-    const stop = begin({
+    const entry = {
       linkId,
       artifactId: session.row.id,
       idHash: session.idHash,
+      res,
+      progressAt: shares.now(),
       stop: () => {
         upstream.destroy();
         res.destroy();
         release();
       },
-    });
+    };
+    const stop = begin(entry);
     upstream.setTimeout(UPSTREAM_IDLE_MS, () => upstream.destroy(new Error('upstream idle')));
     const headersTimer = setTimeout(() => upstream.destroy(new Error('upstream headers timeout')), UPSTREAM_HEADERS_MS);
     total = setTimeout(() => {
@@ -598,7 +614,7 @@ export function createShareServer({ config, store, shares, artifacts }) {
     }
     if (segments[0] === 's' && segments.length === 2 && readOnly && !declaresBody) {
       const address = clientAddress(req);
-      const opened = shares.redeem(segments[1]);
+      const opened = shares.redeem(segments[1], address);
       if (!opened) {
         if (shares.blocked(address)) return bare(res, 429, { 'retry-after': '60' });
         shares.failed(address);

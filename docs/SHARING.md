@@ -136,13 +136,14 @@ admin data, must not be on the list. If a board cannot be shown read-only withou
 |---|---|
 | Failed link openings, per address | 10 per 10 minutes, then blocked for 1 minute, doubling up to 1 hour (429) |
 | Failed link openings, everyone | 120 per minute (429) |
-| Openings per link | 30 per 10 minutes (429) |
+| Openings of one link | 10 per 10 minutes from one address (/24 or /48), 300 per 10 minutes in all (429) |
 | Requests per link | 20 per second, bursts of 400 (429) |
 | At once per link | 24 proxied requests, 4 event streams (503) |
 | Server | 512 connections, 256 upstream requests at once; 16 KiB of headers; 10 s for headers |
 | Upstream | 10 s to answer, 60 s idle, 10 minutes per response (event streams: until the session ends) |
 | Sessions | 500 per link (the oldest go first) |
-| Idle connections | closed after 2 minutes; a download that stalls for 60 s is cut |
+| Idle connections | closed after 2 minutes (event streams excepted); a response that sends nothing for about a minute is cut |
+| Documents | over 256 KB, shown as plain text instead of rendered Markdown |
 
 A link that works is never refused by the failure limits: they only slow down guessing. Behind `tailscale serve` or Funnel every request comes from loopback; the server then takes the client address from the
 right-most `X-Forwarded-For` entry (the one Tailscale adds), and only when the peer is loopback.

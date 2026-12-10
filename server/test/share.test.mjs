@@ -9,8 +9,10 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { canonicalSegments, patternMatches } from '../boards.mjs';
-import { renderMarkdown, safeHref } from '../markdown.mjs';
+import { documentPage, renderMarkdown, safeHref } from '../markdown.mjs';
 import { boardBlock } from '../runner.mjs';
+import { Store } from '../store.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { startServer, waitFor } from './helpers.mjs';
 
 const PINGU_ARTIFACT = fileURLToPath(new URL('../../bin/pingu-artifact', import.meta.url));
@@ -472,8 +474,9 @@ test('failed link attempts are limited per address and globally, a valid link al
 
   const other = await share(a.id);
   const opens = [];
-  for (let i = 0; i < 31; i++) opens.push((await get(`/s/${other.token}`, null, from(`203.0.113.${20 + (i % 5)}`))).status);
-  assert.deepEqual([opens.filter((x) => x === 303).length, opens.at(-1)], [30, 429], 'opens per link are capped');
+  for (let i = 0; i < 11; i++) opens.push((await get(`/s/${other.token}`, null, from('203.0.113.20'))).status);
+  assert.deepEqual([opens.filter((x) => x === 303).length, opens.at(-1)], [10, 429], 'opens per link and address are capped');
+  assert.equal((await get(`/s/${other.token}`, null, from('198.51.100.77'))).status, 303, 'one holder cannot lock the link for everyone');
 
   const res = await get(`/s/${good.token}`, null, from('203.0.113.10'));
   const pair = res.headers['set-cookie'][0].split(';')[0];
@@ -662,4 +665,21 @@ test('path canonicalisation and allow patterns', () => {
 
 test('register-boards example exists for the docs', () => {
   assert.ok(existsSync(fileURLToPath(new URL('../../docs/SHARING.md', import.meta.url))));
+});
+
+test('a database made before share_links.scope gets the column', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pingu-share-migrate-'));
+  const file = join(dir, 'pingu.db');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE share_links (id TEXT PRIMARY KEY, artifactId TEXT NOT NULL, tokenHash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '', createdBy TEXT NOT NULL, createdAt TEXT NOT NULL, expiresAt TEXT NOT NULL, revokedAt TEXT, lastUsedAt TEXT, useCount INTEGER NOT NULL DEFAULT 0)");
+  old.close();
+  const store = new Store(file);
+  const link = store.insertShareLink({ id: 'shr_x', artifactId: 'a', tokenHash: 'h', label: '', createdBy: 'steve', expiresAt: new Date(Date.now() + 1000).toISOString(), scope: ['/a'] });
+  assert.equal(link.scope, '["/a"]');
+  store.close();
+});
+
+test('a very large document is shown as plain text, still escaped', () => {
+  const page = documentPage({ title: 'Big', markdown: `<script>x</script>${'a'.repeat(10)}`, updated: '1 December 2026', plain: true });
+  assert.match(page, /<pre class="plain">&lt;script&gt;x&lt;\/script&gt;a{10}<\/pre>/);
 });

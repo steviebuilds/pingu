@@ -130,6 +130,7 @@ export class Store {
       );
       CREATE INDEX IF NOT EXISTS share_sessions_link ON share_sessions (linkId, createdAt);
     `);
+    if (!this.db.prepare('PRAGMA table_info(share_links)').all().some((c) => c.name === 'scope')) this.db.exec('ALTER TABLE share_links ADD COLUMN scope TEXT');
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_routine ON threads (routine) WHERE routine IS NOT NULL');
     // parentRoutine: the routine of the parent thread when this thread was created, so a report whose parent was deleted
     // (a routine run that delegated and replied NO_REPLY) can start its replacement thread In Routines. Checked, not swallowed.
