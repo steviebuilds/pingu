@@ -191,7 +191,11 @@ struct RunHeader: View {
     let name: String
     let date: Date
     /// The avatar follows Dynamic Type a little, so it doesn't shrink beside large text.
+    #if os(macOS)
+    private let avatarSize: CGFloat = 20
+    #else
     @ScaledMetric(relativeTo: .subheadline) private var avatarSize: CGFloat = 22
+    #endif
 
     var body: some View {
         HStack(alignment: .center, spacing: Space.s) {

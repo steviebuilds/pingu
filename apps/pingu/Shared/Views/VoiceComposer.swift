@@ -391,10 +391,20 @@ struct VoiceMicClickButton: View {
         Button {
             model.clickToRecord()
         } label: {
-            Image(systemName: "mic.fill")
-                .roundGlyph(macSize: 13, weight: .bold)
+            if model.mode == .idle {
+                Image(systemName: "mic")
+                    .font(.system(size: 14, weight: .medium))
+                    .frame(width: 30, height: 30)
+                    .quietControl()
+                    .background(Circle().fill(Color.quietFill))
+            } else {
+                Image(systemName: "mic.fill")
+                    .roundGlyph(macSize: 13, weight: .bold)
+                    .foregroundStyle(.white)
+                    .background(Circle().fill(Color.accentFill))
+            }
         }
-        .buttonStyle(CircleButtonStyle())
+        .buttonStyle(.plain)
         .help("Record a voice note")
         .accessibilityLabel("Record voice note")
         .overlay(alignment: .topTrailing) {
