@@ -383,8 +383,8 @@ private struct QuestionAnswerField: View {
             .padding(.leading, 12)
             .padding(.trailing, 4)
             .padding(.vertical, 4)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: QuestionFieldMetrics.radius, style: .circular))
-            .overlay(RoundedRectangle(cornerRadius: QuestionFieldMetrics.radius, style: .circular).strokeBorder(Color.cardEdge))
+            .background(Color.primary.opacity(0.04), in: RoundedRectangle(cornerRadius: QuestionFieldMetrics.radius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: QuestionFieldMetrics.radius, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
             if let notice = draft.recorder?.notice {
                 Text(notice == .denied ? "Microphone access is off for Pingu in Settings." : "Couldn't start recording.")
                     .font(.caption)

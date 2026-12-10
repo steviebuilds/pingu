@@ -224,32 +224,44 @@ struct ComposerView: View {
         #if os(iOS)
         phoneLayout
         #else
-        VStack(alignment: .leading, spacing: 8) {
-            if voice.notice != nil {
-                VoiceDeniedNotice(model: voice)
+        VStack(alignment: .trailing, spacing: 5) {
+            VStack(alignment: .leading, spacing: 8) {
+                if voice.notice != nil {
+                    VoiceDeniedNotice(model: voice)
+                }
+                if !attachments.isEmpty {
+                    attachmentStrip
+                }
+                if let progress = store.uploadProgress[key] {
+                    UploadBar(progress: progress) { store.cancelUpload(key) }
+                }
+                HStack(alignment: .bottom, spacing: 6) {
+                    if voice.isActive {
+                        VoiceBar(model: voice)
+                    } else {
+                        attachButton
+                        input
+                            .padding(.vertical, 3)
+                    }
+                    stopButton
+                    trailingButton
+                }
             }
-            if !attachments.isEmpty {
-                attachmentStrip
+            .padding(8)
+            .background(Color.raisedSurface, in: RoundedRectangle(cornerRadius: Radius.composer, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.composer, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+            if showsRunControls, !voice.isActive {
+                HStack(spacing: 0) {
+                    modelMenu
+                    effortMenu
+                    fastToggle
+                }
             }
-            if let progress = store.uploadProgress[key] {
-                UploadBar(progress: progress) { store.cancelUpload(key) }
-            }
-            if !voice.isActive {
-                input
-            }
-            controls
         }
-        .padding(.leading, 12)
-        .padding(.trailing, 10)
-        .padding(.top, voice.isActive ? 10 : 12)
-        .padding(.bottom, 10)
-        .background(Color.raisedSurface, in: RoundedRectangle(cornerRadius: Radius.composer, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: Radius.composer, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
-        .shadow(color: .black.opacity(colorScheme == .dark ? 0.35 : 0.08), radius: 16, y: 4)
         .frame(maxWidth: columnWidth ?? ChatMetrics.maxColumnWidth)
         .padding(.horizontal, columnWidth == nil ? 24 : 0)
         .padding(.top, 6)
-        .padding(.bottom, 16)
+        .padding(.bottom, showsRunControls ? 8 : 16)
         .frame(maxWidth: .infinity)
         .background(alignment: .top) {
             VStack(spacing: 0) {
@@ -395,6 +407,13 @@ struct ComposerView: View {
                 }
                 Spacer(minLength: 8)
             }
+            stopButton
+            trailingButton
+        }
+    }
+
+    @ViewBuilder
+    private var stopButton: some View {
             if !voice.isActive, isActive, case .thread(let id) = mode {
                 Button {
                     store.stop(id)
@@ -417,8 +436,6 @@ struct ComposerView: View {
                 .help("Stop (⌘.)")
                 .accessibilityLabel("Stop")
             }
-            trailingButton
-        }
     }
 
     /// The button at the end of the bar: the microphone when there is nothing to send, send otherwise. While a voice
@@ -595,12 +612,12 @@ struct ComposerView: View {
             #else
             HStack(spacing: 3) {
                 Image(systemName: currentFast ? "bolt.fill" : "bolt")
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.system(size: 10, weight: .semibold))
                 Text("Fast").lineLimit(1).fixedSize()
             }
-            .font(.system(size: TypeScale.body, weight: .medium))
-            .padding(.horizontal, 8)
-            .frame(height: 28)
+            .font(.system(size: TypeScale.footnote))
+            .padding(.horizontal, 7)
+            .frame(height: 22)
             .quietControl(on: currentFast)
             #endif
         }
@@ -744,9 +761,9 @@ private struct MenuChip: View {
         #else
         Text("\(title) \(Image(systemName: "chevron.down"))")
             .lineLimit(1)
-        .font(.system(size: TypeScale.body, weight: .medium))
-        .padding(.horizontal, 8)
-        .frame(height: 28)
+        .font(.system(size: TypeScale.footnote))
+        .padding(.horizontal, 7)
+        .frame(height: 22)
         .quietControl()
         #endif
     }
