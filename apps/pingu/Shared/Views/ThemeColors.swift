@@ -10,7 +10,7 @@ extension Color {
     /// A fill that carries white text (message bubble, count badges). The brand colour is tuned to read
     /// as text on the background, so on dark it is too light for white text; this pulls it down.
     /// White on it: about 10:1 in light mode and 5:1 in dark, whatever the system accent.
-    static let accentFill = brand.mix(with: .black, by: 0.14)
+    static let accentFill = Color("AccentFill")
 
     /// Orange and green as *text*. The system ones are too pale on a light background; these are
     /// darker in light mode and the system tones in dark mode. Dots and icons can keep `.orange` / `.green`.

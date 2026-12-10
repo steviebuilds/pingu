@@ -41,6 +41,8 @@ struct ChatView: View {
     @State private var pinnedToBottom = true
     /// The scroll view's own width, which doesn't change when a scroll bar comes and goes.
     @State private var scrollWidth: CGFloat?
+    @State private var scrollMid: CGFloat?
+    @State private var columnMid: CGFloat?
     @State private var placed = false
     /// Scroll bookkeeping that shouldn't redraw the chat.
     @State private var scrollState = ChatScrollState()
@@ -107,11 +109,17 @@ struct ChatView: View {
                     .id(Self.bottomID)
             }
             .frame(maxWidth: columnWidth)
+            #if os(macOS)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { columnMid = $0 }
+            #endif
             .padding(.horizontal, Self.sidePadding)
             .padding(.top, 20)
             .frame(maxWidth: .infinity)
         }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { scrollWidth = $0 }
+        #if os(macOS)
+        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .global).midX } action: { scrollMid = $0 }
+        #endif
         .onChange(of: items.isEmpty, initial: true) { _, empty in
             if !empty, eagerRows == nil { eagerRows = items.count <= Self.eagerLimit }
         }
@@ -590,7 +598,8 @@ struct ChatView: View {
 
     #if os(macOS)
     private var composerShift: CGFloat {
-        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) / 2 : 0
+        guard let scrollMid, let columnMid else { return 0 }
+        return (scrollMid - columnMid).rounded()
     }
     #endif
 

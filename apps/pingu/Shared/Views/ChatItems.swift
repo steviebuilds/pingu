@@ -79,6 +79,9 @@ enum ChatItemBuilder {
         for index in items.indices.dropFirst() {
             let previous = items[index - 1], item = items[index]
             if item.sender != previous.sender || item.startsRun {
+                #if os(macOS)
+                if case .message(let message, _) = previous, message.role == .assistant { continue }
+                #endif
                 newSender.insert(item.id)
             } else if item.sender == .bot {
                 continued.insert(previous.id)

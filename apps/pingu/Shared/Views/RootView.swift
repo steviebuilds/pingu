@@ -44,6 +44,7 @@ struct RootView: View {
         } detail: {
             DetailView()
                 #if os(macOS)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color.chatSurface.ignoresSafeArea())
                 #endif
         }
