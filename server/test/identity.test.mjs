@@ -281,8 +281,8 @@ test('the clock line gives the time now, the run start and its stop in the owner
   const start = Date.parse('2026-12-10T10:05:00Z');
   const where = { tz: 'Asia/Tokyo', city: 'Tokyo' };
   assert.equal(
-    clockLine({ now: start + 30 * 60_000, startedAt: start, deadline: start + 2 * 3600_000, stallMs: 20 * 60_000 }, where),
-    "Clock: it is 19:35 Tokyo. This run started at 19:05 Tokyo and is stopped at 21:05 Tokyo (a 2-hour limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report. A run that shows no output or sign of work for 20 minutes is also stopped.",
+    clockLine({ now: start + 30 * 60_000, startedAt: start, deadline: start + 2 * 3600_000, stallMs: 20 * 60_000, stallBgMs: 45 * 60_000 }, where),
+    "Clock: this message was sent at 19:35 Tokyo; run `date` for the time now. This run started at 19:05 Tokyo and is stopped at 21:05 Tokyo (a 2-hour limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report. A run that shows no output or sign of work for 20 minutes (45 minutes while background helpers run) is also stopped.",
   );
   assert.match(clockLine({ now: start, startedAt: start, deadline: start + 90 * 60_000, stallMs: null }, where), /\(a 90-minute limit\)\. Plan to finish and check your work before then; if it won't fit, commit what you have and report\.$/);
   assert.equal(clockLine({}, where), '');

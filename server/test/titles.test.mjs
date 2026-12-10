@@ -45,6 +45,8 @@ test('titles: the generated title replaces the fallback and thread.updated says 
   const [call] = titleCalls(s);
   const arg = (flag) => call.args[call.args.indexOf(flag) + 1];
   assert.equal(titleCalls(s).length, 1);
+  assert.equal(call.clock, null, 'no clock in a title prompt');
+  assert.match(runCalls(s)[0].clock, /^Clock: /);
   assert.equal(arg('--model'), 'claude-haiku-5-5');
   assert.equal(arg('--effort'), 'low');
   assert.equal(arg('--output-format'), 'json');

@@ -308,7 +308,7 @@ export class Runner {
   }
 
   promptOptions(threadId, run) {
-    const clock = run ? { now: Date.now(), startedAt: run.startedAt, deadline: run.deadline, stallMs: this.config.stallWatchdog ? this.config.stallMs : null } : null;
+    const clock = run ? { now: Date.now(), startedAt: run.startedAt, deadline: run.deadline, stallMs: this.config.stallWatchdog ? this.config.stallMs : null, stallBgMs: this.config.stallBgMs } : null;
     return { ...this.names(), artifact: this.artifactBlock(threadId), clock: clock && clockLine(clock, { tz: this.config.tz, city: this.config.city }) };
   }
 
@@ -2070,10 +2070,11 @@ function spanText(ms, adjective = false) {
   return `${count} ${unit}${count === 1 ? '' : 's'}`;
 }
 
-export function clockLine({ now = Date.now(), startedAt, deadline, stallMs } = {}, where) {
+export function clockLine({ now = Date.now(), startedAt, deadline, stallMs, stallBgMs } = {}, where) {
   if (!Number.isFinite(startedAt) || !Number.isFinite(deadline)) return '';
-  const stall = Number.isFinite(stallMs) && stallMs > 0 ? ` A run that shows no output or sign of work for ${spanText(stallMs)} is also stopped.` : '';
-  return `Clock: it is ${ownerTime(now, where)}. This run started at ${ownerTime(startedAt, where)} and is stopped at ${ownerTime(deadline, where)} (a ${spanText(deadline - startedAt, true)} limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report.${stall}`;
+  const whileHelpers = Number.isFinite(stallBgMs) && stallBgMs > 0 && stallBgMs !== stallMs ? ` (${spanText(stallBgMs)} while background helpers run)` : '';
+  const stall = Number.isFinite(stallMs) && stallMs > 0 ? ` A run that shows no output or sign of work for ${spanText(stallMs)}${whileHelpers} is also stopped.` : '';
+  return `Clock: this message was sent at ${ownerTime(now, where)}; run \`date\` for the time now. This run started at ${ownerTime(startedAt, where)} and is stopped at ${ownerTime(deadline, where)} (a ${spanText(deadline - startedAt, true)} limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report.${stall}`;
 }
 
 export function buildPreamble({ botId, bot, bots, thread, parent, message, held = 0, owner = DEFAULT_OWNER_NAME, host = osHostname(), dataDir }) {

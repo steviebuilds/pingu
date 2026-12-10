@@ -47,7 +47,7 @@ describe('live input', () => {
       await received(s, 'SAY:two');
       open(gate);
       await settled(s, id);
-      const clock = /^Clock: it is (\d\d:\d\d) Tokyo\. This run started at (\d\d:\d\d) Tokyo and is stopped at (\d\d:\d\d) Tokyo \(a 3-hour limit\)\./;
+      const clock = /^Clock: this message was sent at (\d\d:\d\d) Tokyo; run `date` for the time now\. This run started at (\d\d:\d\d) Tokyo and is stopped at (\d\d:\d\d) Tokyo \(a 3-hour limit\)\./;
       const first = starts(s, id)[0].clock;
       const live = calls(s).find((c) => c.event === 'received' && c.text.includes('SAY:two')).clock;
       const [, now, started, stop] = first.match(clock);
