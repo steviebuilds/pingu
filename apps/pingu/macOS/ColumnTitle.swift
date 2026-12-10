@@ -6,10 +6,11 @@ import SwiftUI
 /// sets the window's title and the Window menu entry; the system's own drawing of it is switched off.
 struct MacColumnTitle: ViewModifier {
     let title: String
+    var surface: Color = .listSurface
 
     func body(content: Content) -> some View {
         content
-            .toolbarBand()
+            .toolbarBand(surface)
             .navigationTitle(title)
             .toolbar(removing: .title)
             .toolbar {

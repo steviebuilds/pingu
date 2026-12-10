@@ -43,6 +43,9 @@ struct RootView: View {
             ThreadListView()
         } detail: {
             DetailView()
+                #if os(macOS)
+                .background(Color.chatSurface.ignoresSafeArea())
+                #endif
         }
         .overlay(alignment: .top) { ToastView() }
         #if os(macOS)

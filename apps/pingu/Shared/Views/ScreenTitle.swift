@@ -15,11 +15,11 @@ extension View {
 
     /// Title of the thread list column: a large title on iPhone; on the Mac it is drawn by hand so it
     /// can slide right and make room for the sidebar's chevron when the sidebar is narrow.
-    func columnTitle(_ title: String) -> some View {
+    func columnTitle(_ title: String, surface: Color = .listSurface) -> some View {
         #if os(iOS)
         screenTitle(title, large: true)
         #else
-        modifier(MacColumnTitle(title: title))
+        modifier(MacColumnTitle(title: title, surface: surface))
         #endif
     }
 
