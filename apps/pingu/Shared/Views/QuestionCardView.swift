@@ -617,12 +617,13 @@ private struct QuestionOptionStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: QuestionCardMetrics.buttonRadius, style: .continuous)
         configuration.label
             .font(ChatMetrics.bodyFont.weight(prominent ? .semibold : .regular))
-            .foregroundStyle(prominent ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            .foregroundStyle(.primary)
             .padding(.horizontal, QuestionCardMetrics.buttonHorizontal)
             .padding(.vertical, QuestionCardMetrics.buttonVertical)
             .background {
                 if prominent {
-                    shape.fill(Color.accentFill)
+                    shape.fill(Color.brand.opacity(0.16))
+                    shape.strokeBorder(Color.brand.opacity(0.7), lineWidth: 1)
                 } else {
                     shape.fill(.quaternary)
                 }
