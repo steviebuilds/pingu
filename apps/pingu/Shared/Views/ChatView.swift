@@ -65,6 +65,8 @@ struct ChatView: View {
         let botID = thread?.bot ?? ""
         let questionOwners = QuestionOwners.build(messages)
         let openCards = Self.openCardTargets(items: items, messages: messages, owners: questionOwners)
+        let spacing = ChatItemBuilder.spacing(items)
+        let lastIsBot = items.last?.sender == .bot
 
         ScrollView {
             ChatStack(eager: eagerRows ?? (items.count <= Self.eagerLimit)) {
@@ -82,15 +84,18 @@ struct ChatView: View {
                         .id(Self.olderID)
                 }
                 ForEach(items) { item in
-                    ChatItemView(item: item, botID: botID, botName: store.botName(botID), streamingID: streamingID, questionOwners: questionOwners)
+                    ChatItemView(item: item, botID: botID, botName: store.botName(botID), streamingID: streamingID, questionOwners: questionOwners,
+                                 newSender: spacing.newSender.contains(item.id), continued: spacing.continued.contains(item.id))
                         #if DEBUG && os(macOS)
                         .modifier(ChatProbeRow(id: item.id))
                         #endif
                 }
                 if let helpers, helpers.waiting {
                     TypingIndicator(queued: false, helpers: helpers)
+                        .padding(.top, lastIsBot ? 0 : Space.m)
                 } else if showTyping {
                     TypingIndicator(queued: thread?.status == .queued, helpers: helpers)
+                        .padding(.top, lastIsBot ? 0 : Space.m)
                 } else if let helpers {
                     HelperStatusLine(helpers: helpers)
                         .padding(.vertical, 4)
@@ -298,6 +303,10 @@ struct ChatView: View {
             ComposerView(mode: .thread(threadID), runControls: !embedded) {
                 jumpToBottom()
             }
+            #if os(macOS)
+            .environment(\.chatColumnWidth, columnWidth)
+            .offset(x: -composerShift)
+            #endif
         }
         #if os(macOS)
         .unlessEmbedded(embedded) { $0.toolbarBand() }
@@ -317,11 +326,11 @@ struct ChatView: View {
                 ToolbarItem(placement: .automatic) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(thread?.displayTitle ?? "Thread")
-                            .font(.headline)
+                            .font(.system(size: 15, weight: .semibold))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(subtitle(thread))
-                            .font(.caption)
+                            .font(.system(size: TypeScale.footnote))
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -358,8 +367,16 @@ struct ChatView: View {
                         } label: {
                             Label("Thread", systemImage: "ellipsis")
                         }
+                        #if os(macOS)
+                        .menuStyle(.button)
+                        .menuIndicator(.hidden)
+                        .buttonStyle(PlainIconButtonStyle())
+                        #endif
                         .help("Thread actions")
                     }
+                    #if os(macOS)
+                    .sharedBackgroundVisibility(.hidden)
+                    #endif
                 }
             }
         }
@@ -559,9 +576,9 @@ struct ChatView: View {
     private static let olderID = "chat-older"
     /// Below the latest message, on top of the stack's spacing (18).
     #if os(iOS)
-    private static let bottomSpace = max(1, ComposerMetrics.fadeHeight - 18)
+    private static let bottomSpace = max(1, ComposerMetrics.fadeHeight - ChatStack<EmptyView>.spacing)
     #else
-    private static let bottomSpace: CGFloat = 1
+    private static let bottomSpace: CGFloat = 8
     #endif
 
     private var columnWidth: CGFloat {
@@ -570,6 +587,12 @@ struct ChatView: View {
     }
 
     private static let sidePadding: CGFloat = 24
+
+    #if os(macOS)
+    private var composerShift: CGFloat {
+        NSScroller.preferredScrollerStyle == .legacy ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: .legacy) / 2 : 0
+    }
+    #endif
 
     #if os(macOS)
     private func macTitleWidth(needsYou: Bool) -> CGFloat {
@@ -601,15 +624,16 @@ struct ChatView: View {
 // external: a LazyVStack guesses the height of unmeasured rows, so its scroll bar jumps as rows are measured;
 // only very long threads use one (`eager` false).
 private struct ChatStack<Content: View>: View {
+    static var spacing: CGFloat { Space.m }
     let eager: Bool
     @ViewBuilder let content: Content
 
     var body: some View {
         if eager {
-            VStack(alignment: .leading, spacing: 18) { content }
+            VStack(alignment: .leading, spacing: Self.spacing) { content }
                 .scrollTargetLayout()
         } else {
-            LazyVStack(alignment: .leading, spacing: 18) { content }
+            LazyVStack(alignment: .leading, spacing: Self.spacing) { content }
                 .scrollTargetLayout()
         }
     }

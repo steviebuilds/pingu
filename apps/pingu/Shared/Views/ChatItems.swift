@@ -11,6 +11,25 @@ enum ChatItem: Identifiable {
         case .activity(let id, _, _, _, _): "activity-\(id)"
         }
     }
+
+    enum Sender { case owner, bot, notice }
+
+    var sender: Sender {
+        switch self {
+        case .activity: return .bot
+        case .message(let message, _):
+            switch message.role {
+            case .user: return message.botSender != nil || message.systemKind != nil ? .notice : .owner
+            default: return .bot
+            }
+        }
+    }
+
+    var startsRun: Bool {
+        switch self {
+        case .message(_, let header), .activity(_, _, _, let header, _): return header
+        }
+    }
 }
 
 enum ChatItemBuilder {
@@ -54,6 +73,20 @@ enum ChatItemBuilder {
         return items
     }
 
+    static func spacing(_ items: [ChatItem]) -> (newSender: Set<String>, continued: Set<String>) {
+        var newSender: Set<String> = []
+        var continued: Set<String> = []
+        for index in items.indices.dropFirst() {
+            let previous = items[index - 1], item = items[index]
+            if item.sender != previous.sender || item.startsRun {
+                newSender.insert(item.id)
+            } else if item.sender == .bot {
+                continued.insert(previous.id)
+            }
+        }
+        return (newSender, continued)
+    }
+
     /// The assistant message currently receiving text, if any.
     static func streamingMessageID(_ messages: [ChatMessage], active: Bool) -> String? {
         guard active, let last = messages.last, last.role == .assistant, !last.text.isEmpty else { return nil }
@@ -84,11 +117,19 @@ struct ChatItemView: View {
     let streamingID: String?
     /// Each question id's newest message in the thread (`QuestionOwners`): a card elsewhere is an older ask.
     var questionOwners: [String: String] = [:]
+    var newSender = false
+    var continued = false
 
     var body: some View {
+        content
+            .padding(.top, newSender ? Space.m : 0)
+    }
+
+    @ViewBuilder
+    private var content: some View {
         switch item {
         case .message(let message, let header):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 if header { RunHeader(botID: botID, name: botName, date: message.createdAt) }
                 switch message.role {
                 case .user:
@@ -104,10 +145,9 @@ struct ChatItemView: View {
                         if !message.reactions.isEmpty { ReactionBar(message: message) }
                     } else {
                         UserMessageView(message: message)
-                            .padding(.top, 6)
                     }
                 case .assistant:
-                    AssistantMessageView(message: message, streaming: message.id == streamingID,
+                    AssistantMessageView(message: message, streaming: message.id == streamingID, continued: continued,
                                          supersededQuestions: QuestionOwners.superseded(in: message, owners: questionOwners))
                         .equatable()
                 case .error:
@@ -119,7 +159,7 @@ struct ChatItemView: View {
                 }
             }
         case .activity(_, let activities, let live, let header, let date):
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Space.s) {
                 if header { RunHeader(botID: botID, name: botName, date: date) }
                 ActivityGroupView(activities: activities, live: live)
             }
@@ -151,13 +191,22 @@ struct RunHeader: View {
     @ScaledMetric(relativeTo: .subheadline) private var avatarSize: CGFloat = 22
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(alignment: .center, spacing: Space.s) {
             BotAvatar(botID: botID, size: min(avatarSize, 36))
+            #if os(macOS)
+            Text(name)
+                .font(.system(size: TypeScale.body, weight: .semibold))
+            Text(date.formatted(date: .omitted, time: .shortened))
+                .font(.system(size: TypeScale.footnote))
+                .foregroundStyle(.secondary)
+                .monospacedDigit()
+            #else
             Text(name)
                 .font(.subheadline.weight(.semibold))
             Text(date.formatted(date: .omitted, time: .shortened))
                 .font(.caption)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(.secondary)
+            #endif
         }
     }
 }

@@ -118,9 +118,16 @@ enum Labels {
 /// Fonts sized for reading on each platform.
 enum ChatMetrics {
     #if os(macOS)
-    static let bodySize: CGFloat = 14
+    static let bodySize: CGFloat = 15
     #else
     static let bodySize: CGFloat = 17
+    #endif
+    #if os(macOS)
+    static let bodyLineSpacing: CGFloat = 5
+    static let lineSpacingEm: CGFloat = 0.33
+    #else
+    static let bodyLineSpacing: CGFloat = 3
+    static let lineSpacingEm: CGFloat = 0.22
     #endif
     static let maxColumnWidth: CGFloat = 760
     /// The tallest an image in a reply is drawn; a taller one is narrowed to keep its shape.

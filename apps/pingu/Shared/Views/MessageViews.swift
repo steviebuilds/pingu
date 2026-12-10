@@ -12,8 +12,7 @@ struct UserMessageView: View {
     @State private var hovering = false
 
     var body: some View {
-        HStack {
-            Spacer(minLength: 72)
+        TrailingFraction(fraction: 0.78) {
             VStack(alignment: .trailing, spacing: 6) {
                 bubble
                     .reactionMenu(message)
@@ -65,18 +64,12 @@ struct UserMessageView: View {
             if !message.text.isEmpty {
                 Text(message.text)
                     .font(ChatMetrics.bodyFont)
+                    .lineSpacing(ChatMetrics.bodyLineSpacing)
                     .textSelection(.enabled)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(.primary)
                     .padding(.horizontal, 14)
-                    .padding(.vertical, 9)
-                    .background(
-                        LinearGradient(
-                            colors: [Color.accentFill.mix(with: .white, by: 0.06), Color.accentFill],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        ),
-                        in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    )
+                    .padding(.vertical, 10)
+                    .background(Color.userBubble, in: RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous))
             }
         }
     }
@@ -118,12 +111,11 @@ struct CollapsiblePill<Leading: View, Extra: View>: View {
                 }
                 .padding(14)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.cardEdge))
+                .background(Color.cardSurface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Color.cardEdge))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.top, 6)
         .accessibilityElement(children: .contain)
     }
 
@@ -140,12 +132,11 @@ struct CollapsiblePill<Leading: View, Extra: View>: View {
                     .font(.caption2.weight(.bold))
                     .rotationEffect(.degrees(expanded ? 90 : 0))
             }
-            .font(.callout)
-            .foregroundStyle(.secondary)
+            .pillStyle()
             .padding(.leading, 5)
             .padding(.trailing, 10)
             .padding(.vertical, 5)
-            .background(.quaternary.opacity(0.55), in: Capsule())
+            .background(Color.quietFill, in: Capsule())
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -261,10 +252,10 @@ private struct SentImageThumbnail: View {
             let size = bitmap?.pixelSize ?? ImageSizeMemory.size(for: url)
             let width = Self.height * min(2.4, max(0.5, size.map { $0.width / $0.height } ?? 1))
             PreviewableImage(url: url, image: picture(width: width), label: "Preview \(name)")
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .strokeBorder(Color.secondary.opacity(0.18), lineWidth: 0.5)
+                    RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
+                        .strokeBorder(Color.hairline, lineWidth: 0.5)
                 )
                 .task(id: url) {
                     guard bitmap == nil else { return }
@@ -348,9 +339,9 @@ private struct FlowChips: View {
                 Label(name, systemImage: name.lowercased().hasSuffix(".png") || name.lowercased().hasSuffix(".jpg") || name.lowercased().hasSuffix(".jpeg") ? "photo" : "doc")
                     .font(.caption)
                     .lineLimit(1)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 4)
-                    .background(.quaternary, in: Capsule())
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(Color.userBubble, in: Capsule())
             }
         }
     }
@@ -359,6 +350,7 @@ private struct FlowChips: View {
 struct AssistantMessageView: View, Equatable {
     let message: ChatMessage
     let streaming: Bool
+    var continued = false
     /// Question ids this reply asks that a later message asks again: their cards shrink to one line.
     var supersededQuestions: Set<String> = []
     @Environment(AppStore.self) private var store
@@ -367,7 +359,8 @@ struct AssistantMessageView: View, Equatable {
 
     /// Finished replies skip re-rendering when other messages change.
     nonisolated static func == (lhs: AssistantMessageView, rhs: AssistantMessageView) -> Bool {
-        lhs.streaming == rhs.streaming && lhs.message == rhs.message && lhs.supersededQuestions == rhs.supersededQuestions
+        lhs.streaming == rhs.streaming && lhs.continued == rhs.continued && lhs.message == rhs.message
+            && lhs.supersededQuestions == rhs.supersededQuestions
     }
 
     var body: some View {
@@ -400,10 +393,41 @@ struct AssistantMessageView: View, Equatable {
             if !message.reactions.isEmpty {
                 ReactionBar(message: message)
             }
-            footer
+            if floatsFooter {
+                if let note = message.meta?.fast?.unavailableNote {
+                    Text(note).font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                footer
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        #if os(macOS)
+        .overlay(alignment: .topTrailing) {
+            if floatsFooter {
+                HStack(spacing: 10) { footerItems }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .frame(height: 26)
+                    .background(Color.raisedSurface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(Color.hairline))
+                    .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
+                    .offset(y: -15)
+                    .opacity(copied || store.showsAddReaction(on: message.id, hovering: hovering) ? 1 : 0)
+                    .animation(.easeOut(duration: 0.15), value: hovering)
+            }
+        }
+        #endif
         .onHover { hovering = $0 }
+    }
+
+    private var floatsFooter: Bool {
+        #if os(macOS)
+        continued && !streaming
+        #else
+        false
+        #endif
     }
 
     @ViewBuilder
@@ -511,11 +535,10 @@ struct ActivityGroupView: View {
                         .font(.caption2.weight(.bold))
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                .pillStyle()
                 .padding(.horizontal, 10)
                 .padding(.vertical, 5)
-                .background(.quaternary.opacity(0.55), in: Capsule())
+                .background(Color.quietFill, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)
@@ -537,7 +560,7 @@ struct ActivityGroupView: View {
                 .foregroundStyle(.secondary)
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.quietFill, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -585,8 +608,8 @@ struct ErrorMessageView: View {
             }
             .font(.callout)
             .padding(12)
-            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.red.opacity(0.25)))
+            .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Color.red.opacity(0.22)))
         }
     }
 }
@@ -778,3 +801,34 @@ private let debugExpanded = UserDefaults.standard.bool(forKey: "PinguDebugExpand
 #else
 private let debugExpanded = false
 #endif
+
+struct TrailingFraction: Layout {
+    var fraction: CGFloat
+
+    private func childProposal(_ width: CGFloat?) -> ProposedViewSize {
+        ProposedViewSize(width: width.map { $0.isFinite ? $0 * fraction : $0 }, height: nil)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let size = child.sizeThatFits(childProposal(proposal.width))
+        let width = proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? size.width
+        return CGSize(width: width, height: size.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        let size = child.sizeThatFits(childProposal(bounds.width))
+        child.place(at: CGPoint(x: bounds.maxX, y: bounds.minY), anchor: .topTrailing, proposal: ProposedViewSize(size))
+    }
+}
+
+extension View {
+    func pillStyle() -> some View {
+        #if os(macOS)
+        font(.system(size: TypeScale.body)).foregroundStyle(.secondary)
+        #else
+        font(.callout).foregroundStyle(.secondary)
+        #endif
+    }
+}

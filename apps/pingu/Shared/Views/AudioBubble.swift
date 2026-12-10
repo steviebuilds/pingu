@@ -30,12 +30,12 @@ struct VoiceNoteBubble: View {
                     let fraction = scrub ?? (total > 0 ? min(1, time / total) : 0)
                     HStack(spacing: 10) {
                         WaveformView(levels: levels, style: .fit, progress: fraction,
-                                     barColor: .white.opacity(0.45), playedColor: .white, onSeek: seek)
+                                     barColor: Color.primary.opacity(0.28), playedColor: Color.brand, onSeek: seek)
                             .frame(height: 28)
                             .frame(maxWidth: .infinity)
                         Text(voiceClock(clockValue(total: total, time: time)))
                             .font(.footnote.monospacedDigit())
-                            .foregroundStyle(.white.opacity(0.92))
+                            .foregroundStyle(.secondary)
                             .frame(minWidth: 34, alignment: .trailing)
                     }
                 }
@@ -45,14 +45,7 @@ struct VoiceNoteBubble: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(maxWidth: 320, alignment: .leading)
-        .background(
-            LinearGradient(
-                colors: [Color.accentFill.mix(with: .white, by: 0.06), Color.accentFill],
-                startPoint: .top,
-                endPoint: .bottom
-            ),
-            in: RoundedRectangle(cornerRadius: 18, style: .continuous)
-        )
+        .background(Color.userBubble, in: RoundedRectangle(cornerRadius: Radius.bubble, style: .continuous))
         .task(id: playerID) { await computeLevels() }
         .accessibilityElement(children: .contain)
     }
@@ -69,15 +62,15 @@ struct VoiceNoteBubble: View {
         } label: {
             Group {
                 if player.isLoading(playerID) {
-                    ProgressView().controlSize(.small).tint(Color.accentFill)
+                    ProgressView().controlSize(.small).tint(.white)
                 } else {
                     Image(systemName: player.isPlaying(playerID) ? "pause.fill" : "play.fill")
-                        .font(.system(size: 15, weight: .bold))
-                        .foregroundStyle(Color.accentFill)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(.white)
                 }
             }
-            .frame(width: 36, height: 36)
-            .background(.white, in: Circle())
+            .frame(width: 34, height: 34)
+            .background(Color.accentFill, in: Circle())
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -88,15 +81,15 @@ struct VoiceNoteBubble: View {
     private var transcript: some View {
         if voice.isTranscribing {
             HStack(spacing: 6) {
-                ProgressView().controlSize(.small).tint(.white)
+                ProgressView().controlSize(.small)
                 Text("Transcribing…")
             }
             .font(.callout)
-            .foregroundStyle(.white.opacity(0.92))
+            .foregroundStyle(.secondary)
         } else if voice.isFailed {
             Label("Transcript unavailable", systemImage: "exclamationmark.circle")
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.secondary)
         } else if let text = voice.cleanTranscript {
             TranscriptText(text: text, expanded: $expanded)
         }
@@ -136,7 +129,7 @@ private struct TranscriptText: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(text)
                 .font(.callout)
-                .foregroundStyle(.white.opacity(0.92))
+                .foregroundStyle(.primary)
                 .lineLimit(expanded ? nil : lines)
                 .fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
@@ -155,7 +148,7 @@ private struct TranscriptText: View {
                     withAnimation(.snappy(duration: 0.2)) { expanded.toggle() }
                 }
                 .font(.footnote.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.brand)
                 .buttonStyle(.plain)
             }
         }

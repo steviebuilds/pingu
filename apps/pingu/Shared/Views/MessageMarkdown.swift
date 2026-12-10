@@ -199,7 +199,7 @@ struct MessageMarkdownView: View {
 
     var body: some View {
         let blocks = MessageRenderCache.shared.blocks(id: id, text: text)
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Space.m) {
             ForEach(blocks.indices, id: \.self) { index in
                 switch blocks[index] {
                 case .markdown(let content):
@@ -222,7 +222,7 @@ struct MarkdownTableView: View {
     /// The cells' font size, which follows Dynamic Type, for measuring their words.
     @ScaledMetric(relativeTo: .body) private var bodySize = ChatMetrics.bodySize
 
-    private let rule = Color.secondary.opacity(0.28)
+    private let rule = Color.hairline
 
     var body: some View {
         #if os(iOS)
@@ -267,8 +267,8 @@ struct MarkdownTableView: View {
                 rule
             }
         }
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(rule, lineWidth: 0.5))
-        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: Radius.row, style: .continuous).strokeBorder(rule, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
     }
 
     /// A column never gets narrower than its longest word, so short columns like "Q7" don't wrap
@@ -280,8 +280,8 @@ struct MarkdownTableView: View {
     }
 
     private func rowBackground(_ row: Int) -> some View {
-        let shade: Double = row == 0 ? 0.12 : (row % 2 == 0 ? 0.045 : 0)
-        return Color.secondary.opacity(shade)
+        let shade: Double = row == 0 ? 1 : (row % 2 == 0 ? 0.5 : 0)
+        return Color.quietFill.opacity(shade)
             .overlay(alignment: .top) {
                 if row > 0 { rule.frame(height: 0.5) }
             }

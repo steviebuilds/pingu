@@ -20,26 +20,26 @@ extension Theme {
         }
         .heading1 { configuration in
             configuration.label
-                .markdownMargin(top: 16, bottom: 8)
+                .markdownMargin(top: 20, bottom: 8)
                 .markdownTextStyle {
-                    FontWeight(.bold)
+                    FontWeight(.semibold)
                     FontSize(.em(1.4))
                 }
         }
         .heading2 { configuration in
             configuration.label
-                .markdownMargin(top: 14, bottom: 6)
+                .markdownMargin(top: 18, bottom: 8)
                 .markdownTextStyle {
-                    FontWeight(.bold)
+                    FontWeight(.semibold)
                     FontSize(.em(1.22))
                 }
         }
         .heading3 { configuration in
             configuration.label
-                .markdownMargin(top: 12, bottom: 6)
+                .markdownMargin(top: 16, bottom: 6)
                 .markdownTextStyle {
                     FontWeight(.semibold)
-                    FontSize(.em(1.08))
+                    FontSize(.em(1.1))
                 }
         }
         .heading4 { configuration in
@@ -63,8 +63,8 @@ extension Theme {
         .paragraph { configuration in
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)
-                .relativeLineSpacing(.em(0.22))
-                .markdownMargin(top: 0, bottom: 10)
+                .relativeLineSpacing(.em(ChatMetrics.lineSpacingEm))
+                .markdownMargin(top: 0, bottom: 12)
         }
         .blockquote { configuration in
             HStack(spacing: 0) {
@@ -76,7 +76,7 @@ extension Theme {
                     .padding(.leading, 12)
             }
             .fixedSize(horizontal: false, vertical: true)
-            .markdownMargin(top: 0, bottom: 10)
+            .markdownMargin(top: 0, bottom: 12)
         }
         .codeBlock { configuration in
             CodeBlockView(configuration: configuration)
@@ -84,7 +84,7 @@ extension Theme {
         }
         .listItem { configuration in
             configuration.label
-                .markdownMargin(top: .em(0.2))
+                .markdownMargin(top: .em(0.4))
         }
         .table { configuration in
             // Never MarkdownUI's table: it measures with anchors and can hang on long tables.
@@ -123,7 +123,7 @@ struct CodeBlockView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 6)
-            .background(Color.secondary.opacity(0.08))
+            .background(Color.quietFill)
 
             configuration.label
                 .fixedSize(horizontal: false, vertical: true)
@@ -135,11 +135,11 @@ struct CodeBlockView: View {
                 .padding(12)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .background(Color.secondary.opacity(0.06))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .background(Color.quietFill.opacity(0.6))
+        .clipShape(RoundedRectangle(cornerRadius: Radius.row, style: .continuous))
         .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Color.secondary.opacity(0.18))
+            RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
+                .strokeBorder(Color.hairline)
         )
     }
 
