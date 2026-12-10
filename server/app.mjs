@@ -14,6 +14,7 @@ import { Notifier } from './push.mjs';
 import { listRoutines, routineEntry, routineTitle } from './routines.mjs';
 import { QID_RE, answerLines } from './questions.mjs';
 import { Runner, botDefaults, isAlarm, isChildThread, memAvailableMb, newSessionId } from './runner.mjs';
+import { ShareError, Shares, createShareServer } from './share.mjs';
 import { MAX_OWNER_REACTIONS, Store, publicThread } from './store.mjs';
 import { Titler, titleFrom } from './titles.mjs';
 import { DEFAULT_MAX_UPLOAD_BYTES, DEFAULT_MIN_FREE_BYTES, Uploads, UploadError, sha256File } from './uploads.mjs';
@@ -129,6 +130,9 @@ export function createPingu(config) {
   const voice = new Voice({ config, store, bus, runner });
   const artifacts = new Artifacts({ config, store, bus, loadBots: bots });
   runner.artifacts = artifacts;
+  const shares = new Shares({ config, store, bus, artifacts });
+  artifacts.shareCount = (id) => shares.count(id);
+  artifacts.onGone = (id, { revoke }) => (revoke ? shares.revokeArtifact(id, { emit: false }) : shares.cutArtifact(id));
   bus.on('thread.deleted', ({ id }) => titler.cancel(id));
   const clients = new Set();
 
@@ -585,6 +589,14 @@ export function createPingu(config) {
       throw error;
     }
   };
+  const shareCall = (fn) => {
+    try {
+      return fn();
+    } catch (error) {
+      if (error instanceof ShareError || error instanceof ArtifactError) throw new HttpError(error.status, error.message);
+      throw error;
+    }
+  };
   const artifactBy = (body, auth) => {
     if (body.by === undefined || auth.via !== 'local') return OWNER_SOURCE;
     if (!validBy(body.by)) throw new HttpError(400, 'by must be steve or bot:<bot-id>');
@@ -739,6 +751,30 @@ export function createPingu(config) {
       ({ params }) =>
         artifactCall(() => {
           artifacts.remove(params[0]);
+          return [204, null];
+        }),
+    ],
+    [
+      'POST',
+      /^\/api\/artifacts\/([^/]+)\/shares$/,
+      ({ params, body, auth }) => shareCall(() => [201, shares.create(params[0], { days: body.days, label: body.label, by: artifactBy(body, auth) })]),
+    ],
+    ['GET', /^\/api\/artifacts\/([^/]+)\/shares$/, ({ params }) => shareCall(() => shares.list(params[0]))],
+    [
+      'DELETE',
+      /^\/api\/artifacts\/([^/]+)\/shares$/,
+      ({ params }) =>
+        shareCall(() => {
+          shares.artifactRow(params[0]);
+          return { revoked: shares.revokeArtifact(params[0]) };
+        }),
+    ],
+    [
+      'DELETE',
+      /^\/api\/shares\/([^/]+)$/,
+      ({ params }) =>
+        shareCall(() => {
+          shares.revoke(params[0]);
           return [204, null];
         }),
     ],
@@ -1196,7 +1232,7 @@ export function createPingu(config) {
     };
     try {
       if (req.method === 'GET' && url.pathname === '/api/health') {
-        return send(200, { ok: true, version: VERSION, hostName: config.hostName ?? hostname(), via: auth.via, user: auth.user ?? null, authorized: auth.ok, paused: runner.paused(), draining: runner.paused() !== null, ...(auth.ok ? { activeRuns: [...runner.active.keys()], runCaps: runCaps(config) } : {}) });
+        return send(200, { ok: true, version: VERSION, hostName: config.hostName ?? hostname(), via: auth.via, user: auth.user ?? null, authorized: auth.ok, paused: runner.paused(), draining: runner.paused() !== null, ...(auth.ok ? { activeRuns: [...runner.active.keys()], runCaps: runCaps(config), sharing: shares.status().on } : {}) });
       }
       if (!auth.ok) throw new HttpError(403, auth.via === 'tailscale' ? 'this Tailscale login is not allowed' : 'forbidden');
       if (req.method === 'GET' && url.pathname === '/api/events') return openStream(req, res);
@@ -1260,6 +1296,7 @@ export function createPingu(config) {
 
   armSnooze();
   artifacts.start();
+  const shareServer = createShareServer({ config, store, shares, artifacts });
 
   return {
     server,
@@ -1270,10 +1307,26 @@ export function createPingu(config) {
     uploads,
     sweepUploads,
     artifacts,
+    shares,
+    shareServer,
     bus,
     notifier,
     listen(port = config.port, host = config.host) {
-      return new Promise((resolve) => server.listen(port, host, () => resolve(server.address().port)));
+      return new Promise((resolve) =>
+        server.listen(port, host, () => {
+          config.boundPort = server.address().port;
+          resolve(config.boundPort);
+        }),
+      );
+    },
+    listenShare(port = config.sharePort) {
+      return new Promise((resolve, reject) => {
+        shareServer.once('error', reject);
+        shareServer.listen(port, '127.0.0.1', () => {
+          config.boundSharePort = shareServer.address().port;
+          resolve(config.boundSharePort);
+        });
+      });
     },
     close() {
       closed = true;
@@ -1286,6 +1339,9 @@ export function createPingu(config) {
       voice.close();
       notifier.close();
       artifacts.close();
+      shares.close();
+      shareServer.closeAllConnections?.();
+      if (shareServer.listening) shareServer.close();
       for (const res of clients) res.end();
       clients.clear();
       server.closeAllConnections?.();

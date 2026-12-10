@@ -36,6 +36,16 @@ The full list, with defaults and a comment on every key, is [`examples/instance/
 
 `PINGU_HOST` and `PINGU_PORT` (127.0.0.1, 7470), `PINGU_LOCAL_URL` and `PINGU_URL` (how bots and scripts reach it), `PINGU_CLAUDE_BIN` (`claude`), `PINGU_SYSTEMCTL_BIN` (`systemctl`), and for the unit file `PINGU_NODE_BIN` and `PINGU_SERVER_PATH_EXTRA` (extra folders on the bots' PATH, read by `scripts/install-server.sh`).
 
+## Boards and share links
+
+Off unless set. See [SHARING.md](SHARING.md).
+
+| Key | Default | Notes |
+|---|---|---|
+| `PINGU_SHARE_PORT` | unset (off) | Port of the share listener, always bound to 127.0.0.1. Needs a restart. |
+| `PINGU_SHARE_BASE_URL` | unset | What share links start with: an `https://` origin with no path (`http://` only for 127.0.0.1). Without it, creating a link fails with a message naming the key. |
+| `PINGU_BOARD_UPSTREAMS` | unset (none) | Comma-separated loopback ports a board may proxy to. Re-read from `pingu.env` on every request. Pingu's own ports are always refused. |
+
 ## The `pingu` command
 
 `pingu init` and `pingu doctor` read these from the environment, because `pingu.env` may not exist yet. The server reads `PINGU_CLAUDE_BIN` and `PINGU_SYSTEMCTL_BIN` from either place.

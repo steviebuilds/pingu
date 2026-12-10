@@ -22,6 +22,15 @@ const pingu = createPingu(config);
 pingu.runner.recover();
 const port = await pingu.listen();
 console.log(`pingu: server ${VERSION} on http://${config.host}:${port} (max ${runCaps(config).maxRuns} runs, ${runCaps(config).maxRunsPerBot} per bot, ${config.allowedLogins.length} allowed login(s))`);
+if (config.sharePort) {
+  try {
+    const sharePort = await pingu.listenShare();
+    const sharing = pingu.shares.status();
+    console.log(`pingu: share links on http://127.0.0.1:${sharePort}${sharing.on ? '' : ` (link creation off: ${sharing.error})`}`);
+  } catch (error) {
+    console.error(`pingu: share listener failed to start on 127.0.0.1:${config.sharePort}: ${error.code ?? error.message}`);
+  }
+}
 
 process.on('SIGHUP', () => pingu.runner.kick());
 

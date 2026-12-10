@@ -1956,7 +1956,25 @@ export const neutralizeFence = (text) => neutralizeTag(text, WINDOW_TEXT_TAG);
 
 const ARTIFACT_LIMIT = 60_000;
 
+export function boardBlock(row, owner = DEFAULT_OWNER_NAME) {
+  const clean = (text) => neutralizeTag(String(text ?? '').replace(/\s+/g, ' '), 'board');
+  const board = row.board ?? {};
+  const proxied = /^[a-z]+:\/\//i.test(board.upstream ?? '');
+  const files = board.source ? clean(board.source) : proxied ? 'not recorded: find the server listening on that port, or ask' : `the static ${String(board.upstream).endsWith('/') ? 'folder' : 'file'} ${clean(board.upstream)} in the data dir`;
+  return [
+    `<board id="${row.id}">`,
+    `Board "${clean(row.title)}" (artifact id ${row.id}) is a live web page, not a Markdown document: there is no content to write with pingu-artifact.`,
+    `${owner} opens it at ${clean(board.viewUrl)}.`,
+    proxied ? `The server reaches it at ${clean(board.upstream)} (loopback).` : `It is served from ${clean(board.upstream)} in the data dir.`,
+    `Its files: ${files}.`,
+    `Share links ${row.shareable ? 'may show these paths read-only' : 'are off for it'}${row.shareable && board.allow?.length ? `: ${board.allow.map(clean).join(', ')}` : ''}.`,
+    '</board>',
+    `This conversation is ${owner}'s side chat on this board. To change what it shows, change its files or data; \`pingu-artifact show ${row.id} --json\` prints its registration.`,
+  ].join('\n');
+}
+
 export function artifactBlock({ row, content, abs }, owner = DEFAULT_OWNER_NAME) {
+  if (row.kind === 'board') return boardBlock(row, owner);
   const safe = neutralizeTag(content, 'artifact');
   const cut = safe.length > ARTIFACT_LIMIT;
   const title = neutralizeTag(row.title.replace(/\s+/g, ' '), 'artifact');

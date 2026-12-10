@@ -51,6 +51,7 @@ You need an always-on Linux or macOS machine with Node 22.13+, a paid Claude pla
 |---|---|
 | [SETUP](docs/SETUP.md) | Install, first message, manual setup |
 | [CONFIGURATION](docs/CONFIGURATION.md) | Every `pingu.env` key, grouped |
+| [SHARING](docs/SHARING.md) | Board artifacts and read-only share links for a browser |
 | [DATA-AND-PRIVACY](docs/DATA-AND-PRIVACY.md) | Where your data lives, secrets, the leak guard, backups |
 | [ARCHITECTURE](docs/ARCHITECTURE.md) | How a message becomes a run and a reply |
 | [BOTS-ROLES-SKILLS](docs/BOTS-ROLES-SKILLS.md) | Adding bots, writing roles, skills, question cards |

@@ -115,6 +115,21 @@ export class Store {
         createdAt TEXT NOT NULL, PRIMARY KEY (artifactId, version)
       );
     `);
+    for (const [name, type] of [['kind', "TEXT NOT NULL DEFAULT 'doc'"], ['board', 'TEXT'], ['shareable', 'INTEGER NOT NULL DEFAULT 1']]) {
+      if (!this.db.prepare('PRAGMA table_info(artifacts)').all().some((c) => c.name === name)) this.db.exec(`ALTER TABLE artifacts ADD COLUMN ${name} ${type}`);
+    }
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS share_links (
+        id TEXT PRIMARY KEY, artifactId TEXT NOT NULL, tokenHash TEXT NOT NULL UNIQUE, label TEXT NOT NULL DEFAULT '',
+        createdBy TEXT NOT NULL, createdAt TEXT NOT NULL, expiresAt TEXT NOT NULL, revokedAt TEXT, lastUsedAt TEXT,
+        useCount INTEGER NOT NULL DEFAULT 0
+      );
+      CREATE INDEX IF NOT EXISTS share_links_artifact ON share_links (artifactId);
+      CREATE TABLE IF NOT EXISTS share_sessions (
+        idHash TEXT PRIMARY KEY, linkId TEXT NOT NULL, createdAt TEXT NOT NULL, expiresAt TEXT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS share_sessions_link ON share_sessions (linkId, createdAt);
+    `);
     this.db.exec('CREATE INDEX IF NOT EXISTS threads_routine ON threads (routine) WHERE routine IS NOT NULL');
     // parentRoutine: the routine of the parent thread when this thread was created, so a report whose parent was deleted
     // (a routine run that delegated and replied NO_REPLY) can start its replacement thread In Routines. Checked, not swallowed.
@@ -182,6 +197,70 @@ export class Store {
     });
   }
 
+  insertBoard({ id, title, bot, board, shareable, by }) {
+    const t = now();
+    this.db
+      .prepare("INSERT INTO artifacts (id, title, path, bot, version, sha, updatedAt, updatedBy, createdAt, archived, kind, board, shareable) VALUES (?, ?, ?, ?, 1, '', ?, ?, ?, 0, 'board', ?, ?)")
+      .run(id, title, `board:${id}`, bot, t, by, t, JSON.stringify(board), shareable ? 1 : 0);
+    return this.getArtifactRow(id);
+  }
+
+  touchArtifact(id, by) {
+    this.db.prepare('UPDATE artifacts SET updatedAt = ?, updatedBy = ? WHERE id = ?').run(now(), by, id);
+    return this.getArtifactRow(id);
+  }
+
+  insertShareLink({ id, artifactId, tokenHash, label, createdBy, expiresAt }) {
+    this.db.prepare('INSERT INTO share_links (id, artifactId, tokenHash, label, createdBy, createdAt, expiresAt) VALUES (?, ?, ?, ?, ?, ?, ?)').run(id, artifactId, tokenHash, label, createdBy, now(), expiresAt);
+    return this.shareLink(id);
+  }
+
+  shareLink(id) {
+    return this.db.prepare('SELECT * FROM share_links WHERE id = ?').get(id);
+  }
+
+  shareLinkByHash(tokenHash) {
+    return this.db.prepare('SELECT * FROM share_links WHERE tokenHash = ?').get(tokenHash);
+  }
+
+  liveShareLinks(artifactId, at = now()) {
+    return this.db.prepare('SELECT * FROM share_links WHERE artifactId = ? AND revokedAt IS NULL AND expiresAt > ? ORDER BY createdAt DESC, id').all(artifactId, at);
+  }
+
+  liveShareCounts(at = now()) {
+    return new Map(this.db.prepare('SELECT artifactId, COUNT(*) AS n FROM share_links WHERE revokedAt IS NULL AND expiresAt > ? GROUP BY artifactId').all(at).map((row) => [row.artifactId, row.n]));
+  }
+
+  revokeShareLinks({ id, artifactId }) {
+    const t = now();
+    return this.transaction(() => {
+      const where = id ? 'id = ?' : 'artifactId = ?';
+      const ids = this.db.prepare(`SELECT id FROM share_links WHERE ${where} AND revokedAt IS NULL`).all(id ?? artifactId).map((row) => row.id);
+      this.db.prepare(`UPDATE share_links SET revokedAt = ? WHERE ${where} AND revokedAt IS NULL`).run(t, id ?? artifactId);
+      for (const linkId of ids) this.db.prepare('DELETE FROM share_sessions WHERE linkId = ?').run(linkId);
+      return ids;
+    });
+  }
+
+  markShareUsed(id, { opened = false } = {}) {
+    this.db.prepare(`UPDATE share_links SET lastUsedAt = ?${opened ? ', useCount = useCount + 1' : ''} WHERE id = ?`).run(now(), id);
+  }
+
+  insertShareSession({ idHash, linkId, expiresAt, keep }) {
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO share_sessions (idHash, linkId, createdAt, expiresAt) VALUES (?, ?, ?, ?)').run(idHash, linkId, now(), expiresAt);
+      this.db.prepare('DELETE FROM share_sessions WHERE linkId = ? AND idHash NOT IN (SELECT idHash FROM share_sessions WHERE linkId = ? ORDER BY createdAt DESC, rowid DESC LIMIT ?)').run(linkId, linkId, keep);
+    });
+  }
+
+  shareSession(idHash) {
+    return this.db.prepare('SELECT * FROM share_sessions WHERE idHash = ?').get(idHash);
+  }
+
+  pruneShareSessions(at = now()) {
+    return this.db.prepare('DELETE FROM share_sessions WHERE expiresAt <= ?').run(at).changes;
+  }
+
   addArtifactVersion(id, { content, sha, by }, keep = 200) {
     const t = now();
     return this.transaction(() => {
@@ -196,7 +275,8 @@ export class Store {
   updateArtifact(id, fields) {
     const entries = Object.entries(fields);
     if (entries.length) {
-      this.db.prepare(`UPDATE artifacts SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([key, value]) => (key === 'archived' ? (value ? 1 : 0) : value)), id);
+      const stored = (key, value) => (key === 'archived' || key === 'shareable' ? (value ? 1 : 0) : key === 'board' ? JSON.stringify(value) : value);
+      this.db.prepare(`UPDATE artifacts SET ${entries.map(([key]) => `${key} = ?`).join(', ')} WHERE id = ?`).run(...entries.map(([key, value]) => stored(key, value)), id);
     }
     return this.getArtifactRow(id);
   }
@@ -844,7 +924,11 @@ function overlay(row, at) {
 }
 
 function toArtifactRow(row) {
-  return { ...row, archived: Boolean(row.archived) };
+  let board = null;
+  try {
+    board = row.board ? JSON.parse(row.board) : null;
+  } catch {}
+  return { ...row, kind: row.kind ?? 'doc', board, shareable: Boolean(row.shareable), archived: Boolean(row.archived) };
 }
 
 function toMessage(row) {

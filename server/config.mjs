@@ -2,6 +2,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { homedir, hostname } from 'node:os';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parsePorts } from './boards.mjs';
 
 export const SERVER_DIR = dirname(fileURLToPath(import.meta.url));
 export const VERSION = JSON.parse(readFileSync(join(SERVER_DIR, 'package.json'), 'utf8')).version;
@@ -115,6 +116,28 @@ export function runCaps(config, env = process.env) {
   };
 }
 
+/** The loopback ports a board may proxy to (PINGU_BOARD_UPSTREAMS), re-read from pingu.env like the run caps. */
+export function boardPorts(config, env = process.env) {
+  const fileEnv = config.dataDir ? readEnvFileCached(configFileFor(config.dataDir)) : {};
+  return parsePorts(env.PINGU_BOARD_UPSTREAMS ?? fileEnv.PINGU_BOARD_UPSTREAMS ?? config.boardUpstreams ?? '');
+}
+
+/** PINGU_SHARE_BASE_URL as the origin share links start with, or an error message. https unless the host is loopback. */
+export function shareBaseUrl(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return { error: 'sharing is off: set PINGU_SHARE_BASE_URL (and PINGU_SHARE_PORT) in pingu.env' };
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return { error: 'PINGU_SHARE_BASE_URL is not a valid URL' };
+  }
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback)) return { error: 'PINGU_SHARE_BASE_URL must be https:// (http:// only for 127.0.0.1)' };
+  if (url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== '')) return { error: 'PINGU_SHARE_BASE_URL must be an origin with no path, such as https://pingu-box.example.com:8443' };
+  return { origin: url.origin };
+}
+
 export function identity(env = process.env) {
   const fileEnv = readEnvFileCached(configFileFor(resolveDataDir(env)));
   return identityFrom((key) => env[key] ?? fileEnv[key]);
@@ -210,6 +233,9 @@ export function loadConfig(env = process.env) {
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
     publicUrl: get('PINGU_LOCAL_URL', `http://127.0.0.1:${get('PINGU_PORT', 7470)}`),
+    sharePort: ((n) => (Number.isInteger(n) && n > 0 && n < 65536 ? n : null))(Number(get('PINGU_SHARE_PORT', ''))),
+    shareBaseUrl: get('PINGU_SHARE_BASE_URL', ''),
+    boardUpstreams: get('PINGU_BOARD_UPSTREAMS', ''),
     apns: {
       keyPath: get('PINGU_APNS_KEY_PATH', ''),
       keyId: get('PINGU_APNS_KEY_ID', ''),

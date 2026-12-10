@@ -76,7 +76,7 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 
 | Method | Path | Body / query | Returns |
 |---|---|---|---|
-| GET | `/api/health` | no auth needed | `{ ok, version, hostName, via, user, authorized, paused, draining, activeRuns, runCaps }` (see notes; `draining` is `paused !== null`; `activeRuns` is the thread ids of runs the server holds in memory and `runCaps` the effective `{ maxRuns, maxRunsPerBot }`, both only for an allowed caller) |
+| GET | `/api/health` | no auth needed | `{ ok, version, hostName, via, user, authorized, paused, draining, activeRuns, runCaps }` (see notes; `draining` is `paused !== null`; `activeRuns` is the thread ids of runs the server holds in memory and `runCaps` the effective `{ maxRuns, maxRunsPerBot }`, both only for an allowed caller; server 2.4.0: `sharing`, true when share links can be made, also only for an allowed caller) |
 | GET | `/api/bots` | | `Bot[]` |
 | PATCH | `/api/bots/:id` | `{ name?, emoji?, avatar? }`, at least one (see Bot profile) | `Bot` |
 | GET | `/api/bots/:id/avatar` | optional `?v=<avatarVersion>` | the image bytes (see Bot profile) |
@@ -126,6 +126,10 @@ The server stops at start-up with a message pointing at `pingu init` when the da
 | PATCH | `/api/artifacts/:id` | `{ title?, bot?, archived? }` | `Artifact` |
 | DELETE | `/api/artifacts/:id` | | 204; the artifact is unregistered, its file stays on disk |
 | POST | `/api/artifacts/:id/chat` | `{ text, attachments? }` | `201` + `{ thread, message }`: posts into the artifact's side-chat thread, creating it on first use |
+| POST | `/api/artifacts/:id/shares` | `{ days?, label? }` (server 2.4.0) | `201` + `{ share, url }`: a read-only browser link, the only time `url` (with its token) is given; 409 when sharing is off or the artifact is archived, 400 when it isn't shareable or `days` is not 1 to 90 |
+| GET | `/api/artifacts/:id/shares` | | `{ shares: Share[] }`, live links only, newest first (no tokens) |
+| DELETE | `/api/artifacts/:id/shares` | | `{ revoked: n }`: revokes every link of the artifact |
+| DELETE | `/api/shares/:linkId` | | 204; 404 for an unknown link |
 
 **Sonnet to the bot's default (server 1.34.0).** A message from the owner (`POST /api/threads/:id/messages`, a question answer, or `/api/runs` with source `steve`) into a thread whose model is a Sonnet one first switches the thread to its bot's default model and effort from `bots.json`, so that turn and later ones run on it; a `thread.updated` follows. A model the owner picked (`PATCH` with a `model` that differs from the thread's current one (repeating the current model pins nothing, server 1.35.1), or `model` on `POST /api/threads` or on `/api/runs` with source `steve`) is pinned and never switched; a bot's `/api/runs` to an existing thread with an explicit `model` clears the pin. Bot, schedule and heartbeat runs never switch a thread.
 
@@ -431,7 +435,7 @@ event: message.delta      data: { threadId, messageId, text }   (append text to 
 event: message.updated    data: Message            (a message's meta changed: a voice note went from transcribing to done or failed, a question card changed state, or its reactions changed; apps replace the message by id)
 event: message.completed  data: Message            (final text of an assistant message)
 event: message.deleted    data: { threadId, id }   (drop that message; sent when an assistant message turns out to be a bare NO_REPLY)
-event: artifact.updated   data: { artifact }       (a new version by any writer, a title, bot, archived or side-chat change, or a create; apps replace the artifact by id and, for the open one, reload its content; see Artifacts)
+event: artifact.updated   data: { artifact }       (a new version by any writer, a title, bot, archived or side-chat change, or a create; from server 2.4.0 also a board change and a share link made or revoked; apps replace the artifact by id and, for the open one, reload its content; see Artifacts)
 event: artifact.deleted   data: { id }
 event: bot.updated        data: Bot                (after a successful PATCH /api/bots/:id; apps replace the bot by id)
 event: accounts.logins    data: { logins: [Login] }   (the dead and expiring Claude logins changed; also sent when a client connects; see Dead and expiring Claude logins)
@@ -1182,6 +1186,35 @@ such artifact) talks to the localhost API; see its header comment. `write <id> -
 version the content was edited from (exit 2 without it), so a blind overwrite is not possible: a stale base is merged or
 refused (exit 3) like any `PUT`. `show <id>` prints the Markdown on stdout and `version N` on stderr; `show <id> --json`
 prints `{ artifact, content }` with `artifact.version`.
+
+## Boards and share links (server 2.4.0)
+
+The setup, the share listener's rules and the allow-list syntax are in [SHARING.md](SHARING.md). The API parts:
+
+```jsonc
+// Artifact, server 2.4.0 additions (every artifact)
+{ "kind": "doc" | "board", "shareable": true, "activeShares": 0 }
+// a board also has (and path "", absPath null, version 1, sha "", size 0, preview "Live board: <viewUrl>")
+{ "viewUrl": "https://…", "upstream": "http://127.0.0.1:7473/plan/" | "boards/acme/", "allow": ["/plan", "/plan/data.json"],
+  "source": "/srv/northwind-board" | null }
+
+// Share
+{ "id": "shr_…", "artifactId": "plan", "label": "For Acme", "createdBy": "steve" | "bot:<id>", "createdAt": "ISO",
+  "expiresAt": "ISO", "revokedAt": null, "lastUsedAt": "ISO" | null, "useCount": 3 }
+```
+
+- **Creating a board:** `POST /api/artifacts` with `{ kind: "board", title, upstream, viewUrl, allow?, shareable?, source?,
+  id?, bot? }` (no `path` or `content`). A bad upstream or view URL is 400, an overlapping prefix or a taken id 409.
+  `PATCH` takes `viewUrl`, `upstream`, `allow`, `shareable` and `source` as well as `title`, `bot` and `archived`; it
+  checks them again.
+- **Apps that predate boards:** a board lists with every field they read, and `GET /api/artifacts/:id` answers `content`
+  with a short Markdown note that names the board and its `viewUrl`. `PUT` on a board is 400 (a board has no content to
+  save), `GET …/versions` is `{ versions: [] }`.
+- **Side chat:** the prompt of a run on a board's side chat carries a `<board id="…">` block (title, id, `viewUrl`,
+  upstream, where its files live and what share links may show) instead of document content.
+- **Share links:** archiving, deleting, changing a board's upstream or turning `shareable` off revokes the artifact's
+  links. Every create or revoke sends `artifact.updated` (its `activeShares` changed), so apps can refresh a links list
+  they show. `shareable` can be set on documents too (default true).
 
 ## Helper status (server 2.3.0)
 
