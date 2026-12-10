@@ -15,6 +15,7 @@ All notable changes to Pingu are recorded here. The format follows [Keep a Chang
 
 ### Fixed
 
+- **Boards on the iPhone:** a drag on a board pans the board instead of going back. While a board is on screen the navigation back swipes are off (the back button still works), and they come back as they were on leaving it. The board's web view no longer takes history swipes on either platform. The board runs to the bottom edge of the screen on the board's own background, and a long board title ends in an ellipsis instead of running under the toolbar buttons.
 - **Deploy and restart no longer cut off live runs.** The server takes a lock next to its database (`<db>.server.lock`) and a second server on the same file refuses to start, so a stray `node server/index.mjs` can no longer mark live threads failed through `recover()`. A server started inside a bot run with a `PINGU_STATE_DIR` or `PINGU_DB` outside its data dir is refused. `/api/health` reports `activeRuns` (thread ids), and `scripts/deploy-server.sh` waits for the union of running threads, `activeRuns` and live `claude` children of the unit, naming each in its report.
 
 ### Added
