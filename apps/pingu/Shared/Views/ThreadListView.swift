@@ -52,6 +52,9 @@ struct ThreadListView: View {
         }
         #if os(macOS)
         .scrollContentBackground(.hidden)
+        .scrollEdgeEffectHidden(true, for: .top)
+        .overlay(alignment: .top) { Color.hairline.frame(height: 1).allowsHitTesting(false) }
+        .overlay(alignment: .leading) { Color.hairline.frame(width: 1).ignoresSafeArea().allowsHitTesting(false) }
         .background((store.sidebarSelection == .questions ? Color.chatSurface : Color.listSurface).ignoresSafeArea())
         // While Questions fills the window (`ContentColumn`) the column may take any width, so SwiftUI doesn't put
         // the list's maximum back over it.
@@ -138,6 +141,7 @@ struct ThreadListView: View {
             await store.refreshAll()
         }
         #if os(macOS)
+        .background(PlainListSelection())
         .focused($listFocused)
         // Return opens the thread for typing, as ⌘L does; Esc clears a search.
         .onKeyPress(.return) {
@@ -161,9 +165,18 @@ struct ThreadListView: View {
         #endif
     }
 
+    @ViewBuilder
+    private func row(_ thread: ChatThread, showBot: Bool) -> some View {
+        #if os(macOS)
+        ThreadListRow(thread: thread, showBot: showBot)
+        #else
+        ThreadRow(thread: thread, showBot: showBot)
+        #endif
+    }
+
     private func rows(_ threads: ArraySlice<ChatThread>, showBot: Bool) -> some View {
         ForEach(threads) { thread in
-            ThreadRow(thread: thread, showBot: showBot)
+            row(thread, showBot: showBot)
                 .selectableRow(ThreadSelection.thread(thread.id))
                 #if os(macOS)
                 .listRowSeparator(.hidden)
@@ -334,6 +347,28 @@ struct ConnectionStrip: View {
 }
 #endif
 
+#if os(macOS)
+private struct ThreadListRow: View {
+    let thread: ChatThread
+    let showBot: Bool
+    @Environment(AppStore.self) private var store
+    @State private var hovering = false
+
+    var body: some View {
+        let selected = store.selection == .thread(thread.id)
+        ThreadRow(thread: thread, showBot: showBot)
+            .contentShape(Rectangle())
+            .onHover { hovering = $0 }
+            .listRowBackground(
+                RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
+                    .fill(selected ? Color.rowSelection : hovering ? Color.rowHover : Color.clear)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 1)
+            )
+    }
+}
+#endif
+
 struct ThreadRow: View {
     let thread: ChatThread
     let showBot: Bool
@@ -350,14 +385,14 @@ struct ThreadRow: View {
         }
         #if os(macOS)
         .font(.system(size: TypeScale.caption + 0.5))
+        .foregroundStyle(Color.dimText)
         #else
         .font(.caption)
-        #endif
         .foregroundStyle(.secondary)
+        #endif
         .monospacedDigit()
     }
 
-    #if os(macOS)
     private var marker: some View {
         ZStack {
             if thread.needsYou {
@@ -374,20 +409,16 @@ struct ThreadRow: View {
                     .help("Pinned")
             }
         }
+        #if os(macOS)
         .frame(width: 12, height: 18)
+        #else
+        .frame(width: 14, height: 22)
+        #endif
     }
-    #endif
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            #if os(macOS)
             marker
-            #else
-            Circle()
-                .fill(thread.unread ? Color.brand : Color.clear)
-                .frame(width: 8, height: 8)
-                .padding(.top, 6)
-            #endif
             if showBot, !large {
                 #if os(iOS)
                 RowAvatar(botID: thread.bot)
@@ -489,22 +520,10 @@ struct ThreadRow: View {
 
     private var titleContent: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
-            #if os(iOS)
-            if thread.needsYou {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundStyle(.orange)
-                    .help("Needs you")
-            }
-            if thread.pinned {
-                Image(systemName: "pin.fill")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .help("Pinned")
-            }
-            #endif
             Text(thread.displayTitle)
                 #if os(macOS)
-                .font(.system(size: 13.5, weight: thread.unread || thread.needsYou ? .semibold : .medium))
+                .font(.system(size: 13.5, weight: thread.unread || thread.needsYou ? .semibold : .regular))
+                .foregroundStyle(thread.unread || thread.needsYou || store.selection == .thread(thread.id) ? Color.primary : Color.mutedText)
                 #else
                 .fontWeight(thread.unread || thread.needsYou ? .semibold : .regular)
                 #endif

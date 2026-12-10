@@ -110,6 +110,7 @@ enum Labels {
         var joined = lines.joined(separator: " ")
             .replacingOccurrences(of: #":?-{3,}:?"#, with: " ", options: .regularExpression)
             .replacingOccurrences(of: "|", with: " ")
+            .replacingOccurrences(of: #"\*{0,2}\bNEEDS_(?:STEVE|OWNER)\b\*{0,2}"#, with: " ", options: .regularExpression)
         while joined.contains("  ") { joined = joined.replacingOccurrences(of: "  ", with: " ") }
         return Notifier.clean(joined)
     }
