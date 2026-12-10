@@ -45,6 +45,8 @@ struct RootView: View {
             DetailView()
                 #if os(macOS)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .scrollEdgeEffectHidden(true, for: .top)
+                .overlay(alignment: .top) { Color.hairline.frame(height: 1).allowsHitTesting(false) }
                 .background(Color.chatSurface.ignoresSafeArea())
                 #endif
         }
@@ -294,7 +296,11 @@ struct EmptyDetailView: View {
             PinguMarkView(size: 96)
                 .shadow(color: .black.opacity(0.08), radius: 12, y: 6)
             Text(store.inboxCount == 0 ? "All caught up" : "Pick a thread")
+                #if os(macOS)
+                .font(.system(size: TypeScale.title, weight: .semibold))
+                #else
                 .font(.title2.weight(.semibold))
+                #endif
             Text(detail)
                 .foregroundStyle(.secondary)
             Button {
