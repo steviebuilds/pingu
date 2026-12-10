@@ -42,7 +42,7 @@ private struct ColumnTitleView: View {
                 .background(FrameProbe())
                 #endif
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 14.5, weight: .medium))
                 .foregroundStyle(Color.primary.opacity(appearsActive ? 0.82 : 0.4))
                 .lineLimit(1)
                 .frame(maxWidth: 220, alignment: .leading)

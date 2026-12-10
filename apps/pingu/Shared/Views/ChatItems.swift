@@ -198,10 +198,11 @@ struct RunHeader: View {
             BotAvatar(botID: botID, size: min(avatarSize, 36))
             #if os(macOS)
             Text(name)
-                .font(.system(size: TypeScale.body, weight: .semibold))
+                .font(.system(size: TypeScale.body, weight: .medium))
+                .foregroundStyle(Color.mutedText)
             Text(date.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: TypeScale.footnote))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Color.dimText)
                 .monospacedDigit()
             #else
             Text(name)

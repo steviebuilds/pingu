@@ -36,8 +36,8 @@ struct SidebarLayout {
     var full: CGFloat { Self.ramp(width, 190, 240) }
     /// Icon and row sizes are the same at every width (one size that works as the rail and as full rows), so
     /// nothing shrinks or grows as the sidebar is dragged. Only labels and counts change with the width.
-    static let avatar: CGFloat = 32
-    static let rowHeight: CGFloat = 42
+    static let avatar: CGFloat = 28
+    static let rowHeight: CGFloat = 36
     static let rowSpacing: CGFloat = 4
     var avatar: CGFloat { Self.avatar }
     var rowHeight: CGFloat { Self.rowHeight }
@@ -296,7 +296,8 @@ private struct SidebarRow<Icon: View>: View {
                     .padding(.leading, layout.iconCenter - layout.avatar / 2)
 
                 Text(title)
-                    .font(.system(size: 13.5, weight: .medium))
+                    .font(.system(size: 13.5))
+                    .foregroundStyle(selected ? Color.primary : Color.mutedText)
                     .lineLimit(1)
                     .padding(.leading, layout.labelX)
                     .padding(.trailing, layout.highlightInset + 10 + reserve)
@@ -467,11 +468,11 @@ private struct RailBadge: View {
     var body: some View {
         if count > 0 {
             Text(count > 99 ? "99+" : "\(count)")
-                .font(.system(size: 10, weight: .bold))
+                .font(.system(size: 9.5, weight: .bold))
                 .monospacedDigit()
                 .foregroundStyle(.white)
                 .padding(.horizontal, 4)
-                .frame(minWidth: 17, minHeight: 17)
+                .frame(minWidth: 15, minHeight: 15)
                 .background(Capsule().fill(Color.accentFill))
                 .overlay(Capsule().strokeBorder(.background, lineWidth: 1.5))
                 .fixedSize()

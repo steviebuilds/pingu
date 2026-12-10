@@ -31,6 +31,8 @@ extension Color {
     static let rowSelection = Color("RowSelection")
     static let rowHover = Color("RowHover")
     static let quietFill = Color("QuietFill")
+    static let mutedText = Color.primary.opacity(0.75)
+    static let dimText = Color.primary.opacity(0.45)
 
     #if os(macOS)
     static let chatSurface = Color("ChatSurface")
@@ -46,7 +48,7 @@ enum Radius {
     static let row: CGFloat = 10
     static let card: CGFloat = 14
     static let bubble: CGFloat = 20
-    static let composer: CGFloat = 22
+    static let composer: CGFloat = 16
 }
 
 enum Space {
@@ -96,6 +98,17 @@ extension View {
     func hoverFill<S: Shape>(_ shape: S) -> some View { modifier(HoverFill(shape: shape)) }
 }
 
+struct QuietButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: TypeScale.body))
+            .padding(.horizontal, 8)
+            .frame(height: 28)
+            .modifier(HoverFill(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous)))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
 struct CircleButtonStyle: ButtonStyle {
     var fill: Color = .accentFill
     @Environment(\.isEnabled) private var enabled
@@ -116,7 +129,7 @@ struct QuietControl: ViewModifier {
     func body(content: Content) -> some View {
         content
             .foregroundStyle(on ? AnyShapeStyle(Color.brand) : hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
-            .background(Capsule().fill(on ? Color.brand.opacity(0.14) : hovering ? Color.rowHover : Color.clear))
+            .background(Capsule().fill(hovering ? Color.rowHover : Color.clear))
             .contentShape(Capsule())
             .onHover { hovering = $0 }
             .animation(.easeOut(duration: 0.12), value: hovering)
@@ -135,5 +148,31 @@ extension EnvironmentValues {
     var chatColumnWidth: CGFloat? {
         get { self[ChatColumnKey.self] }
         set { self[ChatColumnKey.self] = newValue }
+    }
+}
+
+struct QuietEmptyState: View {
+    let title: String
+    let systemImage: String
+    var message: String?
+
+    var body: some View {
+        VStack(spacing: 8) {
+            Image(systemName: systemImage)
+                .font(.system(size: 26, weight: .light))
+                .foregroundStyle(.tertiary)
+                .padding(.bottom, 4)
+            Text(title)
+                .font(.system(size: TypeScale.prose, weight: .semibold))
+                .foregroundStyle(Color.mutedText)
+            if let message {
+                Text(message)
+                    .font(.system(size: TypeScale.body))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: 320)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

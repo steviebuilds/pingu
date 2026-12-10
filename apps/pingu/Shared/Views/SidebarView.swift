@@ -262,11 +262,17 @@ struct CountBadge: View {
     var body: some View {
         if count > 0 {
             Text("\(count)")
+                #if os(macOS)
+                .font(.system(size: 10.5, weight: .semibold))
+                .padding(.horizontal, 5)
+                .frame(minWidth: 16, minHeight: 16)
+                #else
                 .font(.caption.weight(.semibold))
-                .monospacedDigit()
-                .foregroundStyle(prominent ? Color.white : Color.secondary)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
+                #endif
+                .monospacedDigit()
+                .foregroundStyle(prominent ? Color.white : Color.secondary)
                 .background(prominent ? AnyShapeStyle(Color.accentFill) : AnyShapeStyle(.quaternary), in: Capsule())
         }
     }
