@@ -22,3 +22,118 @@ extension Color {
     static let cardSurface = Color("CardSurface")
     static let cardEdge = Color("CardEdge")
 }
+
+extension Color {
+    static let sidebarSurface = Color("SidebarSurface")
+    static let listSurface = Color("ListSurface")
+    static let raisedSurface = Color("RaisedSurface")
+    static let hairline = Color("Hairline")
+    static let rowSelection = Color("RowSelection")
+    static let rowHover = Color("RowHover")
+    static let quietFill = Color("QuietFill")
+
+    #if os(macOS)
+    static let chatSurface = Color("ChatSurface")
+    static let userBubble = Color("UserBubble")
+    #else
+    static let chatSurface = Color(.systemBackground)
+    static let userBubble = Color(.secondarySystemBackground)
+    #endif
+}
+
+enum Radius {
+    static let control: CGFloat = 8
+    static let row: CGFloat = 10
+    static let card: CGFloat = 14
+    static let bubble: CGFloat = 20
+    static let composer: CGFloat = 22
+}
+
+enum Space {
+    static let xs: CGFloat = 4
+    static let s: CGFloat = 8
+    static let m: CGFloat = 12
+    static let l: CGFloat = 16
+    static let xl: CGFloat = 24
+}
+
+enum TypeScale {
+    static let caption: CGFloat = 11
+    static let footnote: CGFloat = 12
+    static let body: CGFloat = 13
+    static let prose: CGFloat = 15
+    static let title: CGFloat = 17
+}
+
+struct HoverFill<S: Shape>: ViewModifier {
+    let shape: S
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .background(shape.fill(hovering ? Color.rowHover : Color.clear))
+            .contentShape(shape)
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+struct PlainIconButtonStyle: ButtonStyle {
+    var size: CGFloat = 28
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .labelStyle(.iconOnly)
+            .font(.system(size: 14, weight: .medium))
+            .foregroundStyle(.secondary)
+            .frame(width: size, height: size)
+            .modifier(HoverFill(shape: RoundedRectangle(cornerRadius: Radius.control, style: .continuous)))
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+}
+
+extension View {
+    func hoverFill<S: Shape>(_ shape: S) -> some View { modifier(HoverFill(shape: shape)) }
+}
+
+struct CircleButtonStyle: ButtonStyle {
+    var fill: Color = .accentFill
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(.white)
+            .background(Circle().fill(enabled ? fill : Color.secondary.opacity(0.35)))
+            .contentShape(Circle())
+            .brightness(configuration.isPressed ? -0.08 : 0)
+    }
+}
+
+struct QuietControl: ViewModifier {
+    var on = false
+    @State private var hovering = false
+
+    func body(content: Content) -> some View {
+        content
+            .foregroundStyle(on ? AnyShapeStyle(Color.brand) : hovering ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
+            .background(Capsule().fill(on ? Color.brand.opacity(0.14) : hovering ? Color.rowHover : Color.clear))
+            .contentShape(Capsule())
+            .onHover { hovering = $0 }
+            .animation(.easeOut(duration: 0.12), value: hovering)
+    }
+}
+
+extension View {
+    func quietControl(on: Bool = false) -> some View { modifier(QuietControl(on: on)) }
+}
+
+struct ChatColumnKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
+extension EnvironmentValues {
+    var chatColumnWidth: CGFloat? {
+        get { self[ChatColumnKey.self] }
+        set { self[ChatColumnKey.self] = newValue }
+    }
+}
