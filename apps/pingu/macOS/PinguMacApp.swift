@@ -5,6 +5,10 @@ final class PinguAppDelegate: NSObject, NSApplicationDelegate {
     private var appearanceObserver: NSObjectProtocol?
     private var presenceMonitor: PresenceMonitor?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        OverlayScrollers.apply()
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         // NSApp.appearance covers every window, including Settings and the menu bar panel.
         // `.preferredColorScheme` alone doesn't reliably go back to the system setting on the Mac.
