@@ -96,6 +96,8 @@ struct MacSidebarView: View {
             return .handled
         }
         .background(SplitViewLocator())
+        .background(Color.sidebarSurface.ignoresSafeArea())
+        .background(WindowSurface())
         .onChange(of: metrics.minWidth) { SidebarWidth.applyLimits() }
         .navigationSplitViewColumnWidth(min: metrics.minWidth, ideal: SidebarWidth.launchWidth, max: SidebarWidth.maxWidth)
         .toolbar(removing: .sidebarToggle)
@@ -143,12 +145,6 @@ struct MacSidebarView: View {
             if store.leadsExpanded {
                 VStack(spacing: layout.rowSpacing) {
                     ForEach(store.leadBots) { bot in botRow(bot, layout) }
-                }
-                .padding(.vertical, 4)
-                .background {
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Color.primary.opacity(0.05))
-                        .padding(.horizontal, layout.highlightInset - 6)
                 }
                 .transition(.opacity)
             }
@@ -283,8 +279,8 @@ private struct SidebarRow<Icon: View>: View {
     var body: some View {
         Button(action: action) {
             ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 12 - 4 * layout.full, style: .continuous)
-                    .fill(selected ? Color.primary.opacity(0.13) : hovering ? Color.primary.opacity(0.06) : Color.clear)
+                RoundedRectangle(cornerRadius: Radius.row + 2 * (1 - layout.full), style: .continuous)
+                    .fill(selected ? Color.rowSelection : hovering ? Color.rowHover : Color.clear)
                     .padding(.horizontal, layout.highlightInset)
                     .background(AnchorView(box: anchor))
 
@@ -300,6 +296,7 @@ private struct SidebarRow<Icon: View>: View {
                     .padding(.leading, layout.iconCenter - layout.avatar / 2)
 
                 Text(title)
+                    .font(.system(size: 13.5, weight: .medium))
                     .lineLimit(1)
                     .padding(.leading, layout.labelX)
                     .padding(.trailing, layout.highlightInset + 10 + reserve)
@@ -361,7 +358,7 @@ private struct SidebarDivider: View {
         let leading = layout.iconCenter - 16 + (layout.highlightInset + 10 - (layout.iconCenter - 16)) * layout.full
         let width = 32 + (layout.width - 2 * (layout.highlightInset + 10) - 32) * layout.full
         Rectangle()
-            .fill(.separator)
+            .fill(Color.hairline)
             .frame(width: max(32, width), height: 1)
             .padding(.leading, leading)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -29,7 +29,7 @@ struct ThreadListView: View {
                 // On the Mac this column fills the window right of the sidebar while Questions is selected (`ContentColumn`).
                 QuestionsView()
                     .loginBanners()
-                    .columnTitle("Questions")
+                    .columnTitle("Questions", surface: .chatSurface)
             case .routines:
                 RoutinesListView()
                     .loginBanners()
@@ -51,6 +51,8 @@ struct ThreadListView: View {
             }
         }
         #if os(macOS)
+        .scrollContentBackground(.hidden)
+        .background((store.sidebarSelection == .questions ? Color.chatSurface : Color.listSurface).ignoresSafeArea())
         // While Questions fills the window (`ContentColumn`) the column may take any width, so SwiftUI doesn't put
         // the list's maximum back over it.
         .navigationSplitViewColumnWidth(min: ContentColumn.listMin, ideal: ContentColumn.listIdeal,
@@ -62,22 +64,30 @@ struct ThreadListView: View {
             ToolbarSpacer(.flexible, placement: .primaryAction)
             #endif
             ToolbarItem(placement: .primaryAction) {
-                if store.sidebarSelection == .artifacts {
-                    Button {
-                        store.artifacts.naming = true
-                    } label: {
-                        Label("New Artifact", systemImage: "plus")
+                Group {
+                    if store.sidebarSelection == .artifacts {
+                        Button {
+                            store.artifacts.naming = true
+                        } label: {
+                            Label("New Artifact", systemImage: "plus")
+                        }
+                        .help("New artifact")
+                    } else {
+                        Button {
+                            store.startNewThread()
+                        } label: {
+                            Label("New Thread", systemImage: "square.and.pencil")
+                        }
+                        .help("New thread (⌘N)")
                     }
-                    .help("New artifact")
-                } else {
-                    Button {
-                        store.startNewThread()
-                    } label: {
-                        Label("New Thread", systemImage: "square.and.pencil")
-                    }
-                    .help("New thread (⌘N)")
                 }
+                #if os(macOS)
+                .buttonStyle(PlainIconButtonStyle())
+                #endif
             }
+            #if os(macOS)
+            .sharedBackgroundVisibility(.hidden)
+            #endif
             #if os(iOS)
             // On iPhone the home's profile button is a back tap away, so the list carries its own.
             if sizeClass == .compact {
@@ -99,7 +109,13 @@ struct ThreadListView: View {
             Section {
                 rows(threads[..<needYou], showBot: showBot)
             } header: {
-                if needYou > 0 { Text("Needs you") }
+                if needYou > 0 {
+                    Text("Needs you")
+                        #if os(macOS)
+                        .font(.system(size: TypeScale.caption, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        #endif
+                }
             }
             Section {
                 rows(threads[needYou...], showBot: showBot)
@@ -149,6 +165,9 @@ struct ThreadListView: View {
         ForEach(threads) { thread in
             ThreadRow(thread: thread, showBot: showBot)
                 .selectableRow(ThreadSelection.thread(thread.id))
+                #if os(macOS)
+                .listRowSeparator(.hidden)
+                #endif
                 .contextMenu { ThreadMenuItems(thread: thread, showsShortcuts: true) }
                 .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                     Button(role: .destructive) {
@@ -329,17 +348,46 @@ struct ThreadRow: View {
         TimelineView(.periodic(from: .now, by: 60)) { context in
             Text(RelativeTime.short(thread.updatedAt, now: context.date))
         }
+        #if os(macOS)
+        .font(.system(size: TypeScale.caption + 0.5))
+        #else
         .font(.caption)
+        #endif
         .foregroundStyle(.secondary)
         .monospacedDigit()
     }
 
+    #if os(macOS)
+    private var marker: some View {
+        ZStack {
+            if thread.needsYou {
+                Image(systemName: "exclamationmark.circle.fill")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(.orange)
+                    .help("Needs you")
+            } else if thread.unread {
+                Circle().fill(Color.brand).frame(width: 7, height: 7)
+            } else if thread.pinned {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .help("Pinned")
+            }
+        }
+        .frame(width: 12, height: 18)
+    }
+    #endif
+
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
+            #if os(macOS)
+            marker
+            #else
             Circle()
                 .fill(thread.unread ? Color.brand : Color.clear)
                 .frame(width: 8, height: 8)
                 .padding(.top, 6)
+            #endif
             if showBot, !large {
                 #if os(iOS)
                 RowAvatar(botID: thread.bot)
@@ -358,7 +406,7 @@ struct ThreadRow: View {
                 // empty preview, and a row measured short is not re-measured when the preview arrives. A hidden
                 // two-line text sets the height, so taller lines (CJK, emoji) truncate instead of being cut.
                 Text(verbatim: "A\nA")
-                    .font(.callout)
+                    .font(.system(size: 12.5))
                     .lineLimit(2)
                     .hidden()
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -384,7 +432,8 @@ struct ThreadRow: View {
             }
         }
         #if os(macOS)
-        .padding(.vertical, 4)
+        .padding(.vertical, 5)
+        .padding(.trailing, 4)
         #endif
     }
 
@@ -429,13 +478,18 @@ struct ThreadRow: View {
                 Text(line)
             }
         }
+        #if os(macOS)
+        .font(.system(size: 12.5))
+        #else
         .font(.callout)
+        #endif
         .foregroundStyle(.secondary)
         .lineLimit(2)
     }
 
     private var titleContent: some View {
         HStack(alignment: .firstTextBaseline, spacing: 5) {
+            #if os(iOS)
             if thread.needsYou {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(.orange)
@@ -447,8 +501,13 @@ struct ThreadRow: View {
                     .foregroundStyle(.secondary)
                     .help("Pinned")
             }
+            #endif
             Text(thread.displayTitle)
+                #if os(macOS)
+                .font(.system(size: 13.5, weight: thread.unread || thread.needsYou ? .semibold : .medium))
+                #else
                 .fontWeight(thread.unread || thread.needsYou ? .semibold : .regular)
+                #endif
                 .lineLimit(large ? 3 : 1)
                 .truncationMode(.tail)
             Spacer(minLength: 4)
