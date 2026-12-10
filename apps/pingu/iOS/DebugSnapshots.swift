@@ -137,6 +137,11 @@ enum DebugSnapshots {
         case "artifactkill": store.artifacts.openEditor?.debugKillContentProcess()
         case "artifactflush": store.artifacts.openEditor?.flush()
         case "artifactchat": store.artifacts.chatShown = argument != "off"
+        case "sharelinks": ShareSheetState.shared.artifactID = argument.isEmpty || argument == "off" ? nil : argument
+        case "sharestate":
+            fields["sheet"] = ShareSheetState.shared.artifactID ?? ""
+            fields["links"] = ShareLinksDebug.open?.debugState() ?? [:]
+            fields["boards"] = BoardPages.open.mapValues { $0.debugState() }
         case "artifactconflict":
             if argument == "keep" { store.artifacts.openEditor?.keepMine() } else { store.artifacts.openEditor?.useTheirs() }
         case "artifactstate":

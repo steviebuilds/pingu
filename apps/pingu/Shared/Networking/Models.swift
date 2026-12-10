@@ -755,6 +755,7 @@ struct Health: Decodable, Equatable {
     /// The server is holding new runs for a deploy. Older servers don't say; nil means not draining.
     var draining: Bool?
     var hostName: String?
+    var sharing: Bool?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -764,6 +765,7 @@ struct Health: Decodable, Equatable {
         user = try? c.decodeIfPresent(String.self, forKey: .user)
         authorized = try? c.decodeIfPresent(Bool.self, forKey: .authorized)
         draining = try? c.decodeIfPresent(Bool.self, forKey: .draining)
+        sharing = try? c.decodeIfPresent(Bool.self, forKey: .sharing)
         if let s = try? c.decodeIfPresent(String.self, forKey: .version) {
             version = s
         } else if let n = try? c.decodeIfPresent(Double.self, forKey: .version) {
@@ -773,7 +775,7 @@ struct Health: Decodable, Equatable {
         }
     }
 
-    enum CodingKeys: String, CodingKey { case ok, version, via, user, authorized, draining, hostName }
+    enum CodingKeys: String, CodingKey { case ok, version, via, user, authorized, draining, hostName, sharing }
 }
 
 struct ThreadDetail: Decodable {
@@ -926,10 +928,18 @@ struct Artifact: Codable, Identifiable, Hashable, Sendable {
     var chatThreadId: String?
     var archived: Bool
     var preview: String
+    var kind: String = "doc"
+    var viewUrl: String?
+    var shareable: Bool = false
+    var activeShares: Int = 0
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decode(String.self, forKey: .id)
+        kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "doc"
+        viewUrl = try? c.decodeIfPresent(String.self, forKey: .viewUrl)
+        shareable = (try? c.decodeIfPresent(Bool.self, forKey: .shareable)) ?? false
+        activeShares = (try? c.decodeIfPresent(Int.self, forKey: .activeShares)) ?? 0
         title = (try? c.decodeIfPresent(String.self, forKey: .title)) ?? id
         path = (try? c.decodeIfPresent(String.self, forKey: .path)) ?? ""
         bot = (try? c.decodeIfPresent(String.self, forKey: .bot)) ?? PinguDefaults.chiefOfStaff
@@ -945,6 +955,7 @@ struct Artifact: Codable, Identifiable, Hashable, Sendable {
     }
 
     var displayTitle: String { title.isEmpty ? "Untitled" : title }
+    var isBoard: Bool { kind == "board" }
 }
 
 struct ArtifactDetail: Decodable, Sendable {

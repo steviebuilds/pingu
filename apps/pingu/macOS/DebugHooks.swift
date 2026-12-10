@@ -61,6 +61,11 @@ enum DebugHooks {
         on("artifactflush") { _ in store.artifacts.openEditor?.flush() }
         on("artifactkill") { _ in store.artifacts.openEditor?.debugKillContentProcess() }
         on("artifactchat") { state in store.artifacts.chatShown = state != "off" }
+        on("sharelinks") { id in ShareSheetState.shared.artifactID = id.isEmpty || id == "off" ? nil : id }
+        on("sharestate") { path in
+            let state: [String: Any] = ["sheet": ShareSheetState.shared.artifactID ?? "", "links": ShareLinksDebug.open?.debugState() ?? [:], "boards": BoardPages.open.mapValues { $0.debugState() }]
+            if let data = try? JSONSerialization.data(withJSONObject: state, options: [.prettyPrinted, .sortedKeys]) { try? data.write(to: URL(fileURLWithPath: path)) }
+        }
         on("artifactconflict") { choice in
             if choice == "keep" { store.artifacts.openEditor?.keepMine() } else { store.artifacts.openEditor?.useTheirs() }
         }

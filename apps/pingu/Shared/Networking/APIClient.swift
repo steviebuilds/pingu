@@ -264,6 +264,23 @@ final class APIClient: Sendable {
         return .saved(try JSONDecoder.pingu.decode(ArtifactDetail.self, from: data))
     }
 
+    func shareLinks(_ id: String) async throws -> [ShareLink] {
+        let list: ShareLinkList = try await request("GET", "/api/artifacts/\(Self.idPath(id))/shares")
+        return list.shares
+    }
+
+    func createShareLink(_ id: String, days: Int, label: String?) async throws -> ShareCreated {
+        try await request("POST", "/api/artifacts/\(Self.idPath(id))/shares", body: ShareCreateBody(days: days, label: label))
+    }
+
+    func revokeShareLink(_ linkID: String) async throws {
+        try await raw("DELETE", "/api/shares/\(Self.idPath(linkID))")
+    }
+
+    func revokeShareLinks(_ id: String) async throws {
+        try await raw("DELETE", "/api/artifacts/\(Self.idPath(id))/shares")
+    }
+
     func artifactChat(_ id: String, text: String, attachments: [AttachmentPayload]?) async throws -> ArtifactChatReply {
         try await request("POST", "/api/artifacts/\(Self.idPath(id))/chat", body: SendMessageBody(text: text, attachments: attachments),
                           timeout: attachments?.isEmpty == false ? Self.uploadTimeout : nil)

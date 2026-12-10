@@ -97,10 +97,10 @@ struct ArtifactRow: View {
         HStack(alignment: .top, spacing: 10) {
             #if os(iOS)
             if !dynamicTypeSize.isAccessibilitySize {
-                RowIcon(systemName: "doc.richtext")
+                RowIcon(systemName: artifact.isBoard ? "rectangle.3.group" : "doc.richtext")
             }
             #else
-            Image(systemName: "doc.richtext")
+            Image(systemName: artifact.isBoard ? "rectangle.3.group" : "doc.richtext")
                 .font(.system(size: 15, weight: .regular))
                 .foregroundStyle(Color.brand)
                 .frame(width: 28, height: 28)
@@ -166,6 +166,7 @@ struct ArtifactDetailView: View {
         if editor.conflict != nil || editor.lastError != nil { return "Not saved" }
         if editor.saving || editor.dirty { return "Saving…" }
         guard let artifact else { return "" }
+        if artifact.isBoard { return "Live board" }
         return "Edited \(RelativeTime.short(artifact.updatedAt))"
     }
 
@@ -194,6 +195,9 @@ struct ArtifactDetailView: View {
                 .sharedBackgroundVisibility(.hidden)
                 ToolbarSpacer(.flexible)
                 #endif
+                if ShareToolbarButton.available(artifact, store: store), let artifact {
+                    ToolbarItem(placement: .primaryAction) { ShareToolbarButton(artifact: artifact) }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button {
                         withAnimation(.snappy) { artifacts.chatShown.toggle() }
@@ -223,10 +227,11 @@ struct ArtifactDetailView: View {
                 .environment(store)
             }
             #endif
+            .shareSheet(for: artifactID)
             .task(id: artifactID) {
                 store.artifacts.openEditor = editor
                 editor.visible = true
-                if editor.phase != .ready { await editor.load() }
+                if artifact?.isBoard != true, editor.phase != .ready { await editor.load() }
             }
             .onDisappear {
                 editor.visible = false
@@ -239,7 +244,7 @@ struct ArtifactDetailView: View {
     private var layout: some View {
         #if os(macOS)
         HStack(spacing: 0) {
-            editorPane
+            mainPane
             if store.artifacts.chatShown {
                 Divider()
                 ArtifactChatPanel(artifactID: artifactID)
@@ -248,8 +253,17 @@ struct ArtifactDetailView: View {
             }
         }
         #else
-        editorPane
+        mainPane
         #endif
+    }
+
+    @ViewBuilder
+    private var mainPane: some View {
+        if let artifact, artifact.isBoard {
+            BoardPane(artifact: artifact).id(artifact.viewUrl ?? artifact.id)
+        } else {
+            editorPane
+        }
     }
 
     private var editorPane: some View {
