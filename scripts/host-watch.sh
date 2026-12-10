@@ -15,12 +15,13 @@
 # appends a short note to state/heartbeat/pending.md for the next heartbeat to deliver.
 # It also watches the heartbeat's pulse (state/heartbeat/.completed): over 2 h old wakes the lead
 # bot urgently every hour until the heartbeat completes again.
-# Runs host-cleanup.sh once a day, and hourly while disk free is below CLEANUP_BELOW_GB.
+# Runs host-cleanup.sh once a day, and hourly while disk free is below CLEANUP_BELOW_GB or a tmpfs /tmp
+# holds more than TMP_CLEANUP_ABOVE_MB (that /tmp is RAM: 5 GB of scratch there got the boards OOM-killed, 10 Dec 2026).
 # Logs one line per action to state/host-watch/log (bounded). Prints nothing when all is well.
 # Usage: host-watch.sh [--dry-run]
 #   --dry-run prints the status and what it would do; restarts nothing, writes nothing, sends nothing.
 # Overridable (env): QMD_IDLE_MAX_MB QMD_HARD_MAX_MB QMD_TIGHT_MIN_MB MIN_AVAIL_MB CRIT_AVAIL_MB
-#   PSI_FULL_AVG60 PSI_FULL_AVG300 MIN_DISK_FREE_GB CLEANUP_BELOW_GB MAX_SWAP_PCT STUCK_RUNS QMD_BUSY_PCT
+#   PSI_FULL_AVG60 PSI_FULL_AVG300 MIN_DISK_FREE_GB CLEANUP_BELOW_GB TMP_CLEANUP_ABOVE_MB MAX_SWAP_PCT STUCK_RUNS QMD_BUSY_PCT
 #   QMD_COOLDOWN_MIN HOST_WATCH_STATE HEARTBEAT_PENDING PINGU_SEND QMD_UNIT HEARTBEAT_PULSE HEARTBEAT_STALE_MIN
 set -uo pipefail
 
@@ -50,6 +51,7 @@ PSI_FULL_AVG60="${PSI_FULL_AVG60:-25}"        # % of time all tasks stalled on m
 PSI_FULL_AVG300="${PSI_FULL_AVG300:-15}"      # same, 5-min average (sustained)
 MIN_DISK_FREE_GB="${MIN_DISK_FREE_GB:-15}"
 CLEANUP_BELOW_GB="${CLEANUP_BELOW_GB:-25}"
+TMP_CLEANUP_ABOVE_MB="${TMP_CLEANUP_ABOVE_MB:-2048}"
 MAX_SWAP_PCT="${MAX_SWAP_PCT:-80}"
 STUCK_RUNS="${STUCK_RUNS:-4}"                 # 4 x 15 min = an hour of continuous work
 QMD_BUSY_PCT="${QMD_BUSY_PCT:-50}"            # CPU % of one core over a 3 s sample
@@ -85,9 +87,11 @@ read -r swap_total_mb swap_free_mb < <(awk '/^SwapTotal/ {t=$2} /^SwapFree/ {f=$
 swap_pct=0; [ "$swap_total_mb" -gt 0 ] && swap_pct=$(( (swap_total_mb - swap_free_mb) * 100 / swap_total_mb ))
 read -r psi60 psi300 < <(awk '/^full/ { split($3, a, "="); split($4, b, "="); printf "%d %d\n", a[2], b[2] }' /proc/pressure/memory 2>/dev/null || echo "0 0")
 disk_free_gb=$(df -BG --output=avail / | awk 'NR==2 { gsub("G", ""); print $1 }')
+tmp_used_mb=0
+[ "$(stat -f -c %T /tmp 2>/dev/null)" = tmpfs ] && tmp_used_mb=$(df -BM --output=used /tmp | awk 'NR==2 { gsub("M", ""); print $1 }')
 if [ "$DRY" = 0 ]; then
   last_cleanup=$(get last-cleanup 0)
-  if [ $(( now - last_cleanup )) -ge 86400 ] || { [ "${disk_free_gb:-999}" -lt "$CLEANUP_BELOW_GB" ] && [ $(( now - last_cleanup )) -ge 3600 ]; }; then
+  if [ $(( now - last_cleanup )) -ge 86400 ] || { { [ "${disk_free_gb:-999}" -lt "$CLEANUP_BELOW_GB" ] || [ "${tmp_used_mb:-0}" -gt "$TMP_CLEANUP_ABOVE_MB" ]; } && [ $(( now - last_cleanup )) -ge 3600 ]; }; then
     put last-cleanup "$now"
     setsid "$PINGU_ENGINE/scripts/host-cleanup.sh" >> "$STATE/log" 2>&1 9>&- < /dev/null &
   fi
@@ -141,7 +145,7 @@ if [ -n "$qmd_pid" ]; then
 fi
 
 if [ "$DRY" = 1 ]; then
-  echo "${HOST_NAME}: ${avail_mb}/${total_mb} MB available (host ${host_avail_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB), pressure full avg60=${psi60}% avg300=${psi300}%, swap ${swap_pct}% of ${swap_total_mb} MB, disk ${disk_free_gb} GB free"
+  echo "${HOST_NAME}: ${avail_mb}/${total_mb} MB available (host ${host_avail_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB), pressure full avg60=${psi60}% avg300=${psi300}%, swap ${swap_pct}% of ${swap_total_mb} MB, disk ${disk_free_gb} GB free, tmpfs /tmp ${tmp_used_mb} MB used"
   echo "qmd: pid ${qmd_pid:-none}, RSS ${qmd_mb} MB, cgroup ${qmd_cg_mb} MB, cpu ${qmd_cpu}% ($([ "$qmd_busy" = 1 ] && echo busy || echo idle); busy runs ${busy_runs}, big-idle runs ${high_idle_runs})"
   echo "limits: idle RSS ${QMD_IDLE_MAX_MB} MB (2 checks), hard cgroup ${QMD_HARD_MAX_MB} MB, tight-min ${QMD_TIGHT_MIN_MB} MB, min avail ${MIN_AVAIL_MB} MB"
   echo "top by RSS:"; echo "$top" | sed 's/^/  /'

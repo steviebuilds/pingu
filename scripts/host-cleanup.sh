@@ -11,7 +11,9 @@
 #   - yarn, npm, pnpm and pip caches when free disk is below PKG_CACHE_BELOW_GB
 #   - /tmp is RAM on hosts where it is a tmpfs, so old scratch there is removed: /tmp/.pnpm-store,
 #     /tmp/critic-* and every other top-level file or folder owned by the running user (kits, caches,
-#     downloads) with nothing newer than TMP_DAYS days (the first two: TMP_FAST_HOURS hours). Never
+#     downloads) with nothing newer than TMP_DAYS days (the first two: TMP_FAST_HOURS hours). critic-* and
+#     claude-<uid> are written to all day, so they are never idle as a whole: their stale children (critic-*)
+#     and stale tool output (claude-<uid>: */tasks/*.output and */tool-results/*, nothing else) go after TMP_FAST_HOURS hours instead. Never
 #     touched: other users' files, sockets, symlinks, systemd/tmux/ssh/snap entries, anything holding a git
 #     checkout (.git within three levels), anything a process has as its working directory or
 #     mentions on its command line, anything with an open file. The whole /tmp step is skipped while a
@@ -148,9 +150,31 @@ if [ -d "$TMP_DIR" ] && [ -n "$TMP_DIR" ] && [ "$TMP_DIR" != / ]; then
       [ -L "$e" ] && continue
       [ -f "$e" ] || [ -d "$e" ] || continue
       case "$name" in
-        .pnpm-store|critic-*) limit_min=$(( TMP_FAST_HOURS * 60 ));;
+        .pnpm-store|critic-*|"claude-$me") limit_min=$(( TMP_FAST_HOURS * 60 ));;
         *) limit_min=$(( TMP_DAYS * 1440 ));;
       esac
+      if [ "$name" = "claude-$me" ] && [ -d "$e" ]; then
+        out=(find "$e" -type f -user "$me" \( -path '*/tasks/*.output' -o -path '*/tool-results/*' \) -mmin +"$limit_min")
+        n=$("${out[@]}" 2>/dev/null | wc -l)
+        if [ "$n" -gt 0 ]; then
+          log "remove $n stale tool-output files in $e (idle over $(( limit_min / 60 )) h)"
+          [ "$DRY" = 0 ] && "${out[@]}" -delete 2>/dev/null
+          tmp_removed=$((tmp_removed + n))
+        fi
+        continue
+      fi
+      if [[ "$name" == critic-* ]] && [ -d "$e" ] && [ -n "$(find "$e" -mmin -"$limit_min" -print -quit 2>/dev/null)" ]; then
+        while IFS= read -r c; do
+          [ -L "$c" ] && continue
+          [ -n "$(find "$c" -mmin -"$limit_min" -print -quit 2>/dev/null)" ] && continue
+          [ -n "$(find "$c" ! -user "$me" -print -quit 2>/dev/null)" ] && continue
+          tmp_busy "$c" && continue
+          log "remove stale $c ($(du -sh "$c" 2>/dev/null | cut -f1), idle over $(( limit_min / 60 )) h)"
+          [ "$DRY" = 0 ] && rm -rf -- "$c"
+          tmp_removed=$((tmp_removed + 1))
+        done < <(find "$e" -mindepth 1 -maxdepth 1 -user "$me" 2>/dev/null)
+        continue
+      fi
       [ -n "$(find "$e" -mmin -"$limit_min" -print -quit 2>/dev/null)" ] && continue
       [ -n "$(find "$e" -maxdepth 3 -name .git -print -quit 2>/dev/null)" ] && continue
       [ -n "$(find "$e" ! -user "$me" -print -quit 2>/dev/null)" ] && continue
