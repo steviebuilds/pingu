@@ -220,6 +220,7 @@ export function loadConfig(env = process.env) {
     // Where the CLI keeps background task outputs (/tmp/claude-<uid>/<project>/<session>/tasks/*.output).
     tasksTmpDir: get('PINGU_TASKS_TMP', `/tmp/claude-${process.getuid?.() ?? 0}`),
     watchdogLog: get('PINGU_WATCHDOG_LOG', join(stateDir, 'pingu', 'watchdog.jsonl')),
+    usageLog: get('PINGU_USAGE_LOG', join(stateDir, 'pingu', 'usage-runs.jsonl')),
     // Bot sessions auto-compact once a call's context passes about this many tokens (the 1M-context models otherwise
     // never compact, so every call in a long thread re-reads the whole thread). 0 = leave the CLI's default; anything
     // else under 80k is raised to 80k (lower refills at once and trips the CLI's thrash guard); not a number = 150k.
