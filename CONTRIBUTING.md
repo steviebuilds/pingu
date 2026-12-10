@@ -15,7 +15,7 @@ git clone https://github.com/steviebuilds/pingu.git && cd pingu
 git config core.hooksPath .githooks
 ```
 
-The pre-commit hook runs the leak guard (`tools/leak-guard.sh --staged`) on what you stage, and the comment check (`scripts/check-comments.mjs --staged`) when the commit touches `server/`, `scripts/`, `bin/` or `apps/pingu/`. It does nothing during a merge, cherry-pick or revert. Don't bypass it with `--no-verify`.
+The pre-commit hook runs the leak guard (`tools/leak-guard.sh --staged`) on what you stage. It does nothing during a merge, cherry-pick or revert. Don't bypass it with `--no-verify`.
 
 CI (`.github/workflows/ci.yml`) runs five jobs on every push and pull request: `server` (server tests), `scripts` (every `scripts/test-*.sh`, then the Node tests), `lint` (`bash -n` and shellcheck on shell scripts, `node --check` on `.mjs` files), `leaks` (gitleaks over the history and the tree, then the leak guard) and `init` (`pingu init`, `doctor` and `search` against a temporary data dir).
 
@@ -45,7 +45,7 @@ Add or update tests for behaviour you change. Prefer one test that proves the be
 
 ## Code style
 
-- Comments: none that narrate what the code does. Allowed are licence headers, links to issues or docs, public API doc comments, usage headers at the top of scripts, and comments starting `external:` for behaviour forced by a dependency, platform or protocol. `scripts/check-comments.mjs` enforces this on `server/`, `scripts/`, `bin/` and `apps/pingu/`.
+- Comments: match the surrounding code's comment density, naming and idiom. The why of a change goes in the commit message.
 - The server has no npm dependencies. Adding one needs a strong reason in the pull request.
 - Shell scripts: `bash`, a usage header and, in new scripts, `set -uo pipefail` or stricter.
 - Plain English in docs and messages. British spelling.

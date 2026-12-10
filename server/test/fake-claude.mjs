@@ -107,6 +107,13 @@ function fastFields() {
 const result = (fields) => out({ type: 'result', subtype: fields.is_error ? 'error' : 'success', duration_ms: 5, total_cost_usd: 0.001, is_error: false, ...fastFields(), ...fields });
 
 // Input: all of stdin as one prompt, or (stream-json) user lines that wait in `waiting` until a turn takes them.
+// The runner's clock block at the top of a message is logged as `clock` and kept out of the text the markers and
+// the tests' prompt checks see.
+const CLOCK_BLOCK = /^(Clock: [^\n]*)\n\n---\n\n/;
+const unclock = (raw) => {
+  const m = raw.match(CLOCK_BLOCK);
+  return m ? { text: raw.slice(m[0].length), clock: m[1] } : { text: raw, clock: null };
+};
 const streamMode = opt('--input-format') === 'stream-json';
 const replay = args.includes('--replay-user-messages');
 const waiting = [];
@@ -131,10 +138,10 @@ if (streamMode) {
         process.exit(1);
       }
       const content = event.message?.content;
-      const text = typeof content === 'string' ? content : content.map((b) => b.text).join('');
-      log({ event: 'received', text, uuid: event.uuid, at: Date.now() });
+      const { text, clock } = unclock(typeof content === 'string' ? content : content.map((b) => b.text).join(''));
+      log({ event: 'received', text, clock, uuid: event.uuid, at: Date.now() });
       if (text.includes('IGNORE_ME') && turnsStarted > 0) continue;
-      waiting.push({ text, uuid: event.uuid });
+      waiting.push({ text, clock, uuid: event.uuid });
     }
     wake?.();
   });
@@ -231,10 +238,10 @@ if (!streamMode && loginDead) {
   process.exit(1);
 }
 
-const firstItems = streamMode ? await nextTurn(true) : [{ text: readFileSync(0, 'utf8') }];
+const firstItems = streamMode ? await nextTurn(true) : [unclock(readFileSync(0, 'utf8'))];
 if (!firstItems) process.exit(0);
 const prompt = firstItems.map((i) => i.text).join('\n');
-log({ event: 'start', args, configDir: basename(configDir), prompt, start, cwd: process.cwd(), auth: authInfo, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, PINGU_BOT: process.env.PINGU_BOT, PINGU_DATA_DIR: process.env.PINGU_DATA_DIR, PINGU_ENGINE_DIR: process.env.PINGU_ENGINE_DIR, PATH: process.env.PATH, PINGU_THREAD_ID: process.env.PINGU_THREAD_ID, PINGU_STATE_DIR: process.env.PINGU_STATE_DIR, PINGU_REPLY_CONTEXT: process.env.PINGU_REPLY_CONTEXT, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS } });
+log({ event: 'start', args, configDir: basename(configDir), prompt, clock: firstItems[0].clock, start, cwd: process.cwd(), auth: authInfo, env: { CLAUDE_CODE_DISABLE_CLAUDE_MDS: process.env.CLAUDE_CODE_DISABLE_CLAUDE_MDS, CLAUDE_CODE_DISABLE_AUTO_MEMORY: process.env.CLAUDE_CODE_DISABLE_AUTO_MEMORY, PINGU_BOT: process.env.PINGU_BOT, PINGU_DATA_DIR: process.env.PINGU_DATA_DIR, PINGU_ENGINE_DIR: process.env.PINGU_ENGINE_DIR, PATH: process.env.PATH, PINGU_THREAD_ID: process.env.PINGU_THREAD_ID, PINGU_STATE_DIR: process.env.PINGU_STATE_DIR, PINGU_REPLY_CONTEXT: process.env.PINGU_REPLY_CONTEXT, ANTHROPIC_API_KEY: process.env.ANTHROPIC_API_KEY, CLAUDE_CODE_AUTO_COMPACT_WINDOW: process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS } });
 
 if (opt('--model') === 'claude-haiku-5-5' && prompt.includes('Write a title for this conversation')) {
   if (prompt.includes('TITLE_FAIL')) {

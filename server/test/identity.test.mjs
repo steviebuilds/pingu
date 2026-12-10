@@ -4,7 +4,7 @@ import { homedir, hostname, tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { test } from 'node:test';
 import { ENGINE_DIR, checkConfig, configFileFor, expandPath, identity, loadConfig, resolveDataDir } from '../config.mjs';
-import { buildPreamble, buildPrompt, runPaths } from '../runner.mjs';
+import { buildPreamble, buildPrompt, clockLine, runPaths } from '../runner.mjs';
 import { ownerTime } from '../stall.mjs';
 import { dueMs } from '../watch.mjs';
 import { settled, startServer } from './helpers.mjs';
@@ -275,4 +275,16 @@ test('a config from loadConfig follows pingu.env while the server runs (zone, ow
   } finally {
     await s.close();
   }
+});
+
+test('the clock line gives the time now, the run start and its stop in the owner\'s zone, and the stall limit', () => {
+  const start = Date.parse('2026-12-10T10:05:00Z');
+  const where = { tz: 'Asia/Tokyo', city: 'Tokyo' };
+  assert.equal(
+    clockLine({ now: start + 30 * 60_000, startedAt: start, deadline: start + 2 * 3600_000, stallMs: 20 * 60_000 }, where),
+    "Clock: it is 19:35 Tokyo. This run started at 19:05 Tokyo and is stopped at 21:05 Tokyo (a 2-hour limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report. A run that shows no output or sign of work for 20 minutes is also stopped.",
+  );
+  assert.match(clockLine({ now: start, startedAt: start, deadline: start + 90 * 60_000, stallMs: null }, where), /\(a 90-minute limit\)\. Plan to finish and check your work before then; if it won't fit, commit what you have and report\.$/);
+  assert.equal(clockLine({}, where), '');
+  assert.equal(buildPrompt({ text: 'Hi', meta: {} }, [], '', { clock: 'Clock: now' }), 'Clock: now\n\n---\n\nHi');
 });

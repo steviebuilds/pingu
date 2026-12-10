@@ -307,8 +307,9 @@ export class Runner {
     return { owner: this.ownerName(), host: this.config.hostName ?? osHostname(), dataDir: this.config.dataDir };
   }
 
-  promptOptions(threadId) {
-    return { ...this.names(), artifact: this.artifactBlock(threadId) };
+  promptOptions(threadId, run) {
+    const clock = run ? { now: Date.now(), startedAt: run.startedAt, deadline: run.deadline, stallMs: this.config.stallWatchdog ? this.config.stallMs : null } : null;
+    return { ...this.names(), artifact: this.artifactBlock(threadId), clock: clock && clockLine(clock, { tz: this.config.tz, city: this.config.city }) };
   }
 
   artifactBlock(threadId) {
@@ -467,7 +468,7 @@ export class Runner {
       if (sourceClass(message) !== session.sourceClass) return;
       const uuid = randomUUID();
       const reactions = this.reactionNote(threadId);
-      if (!run.handle.write(buildPrompt(message, [], reactions?.text, this.promptOptions(threadId)), uuid)) {
+      if (!run.handle.write(buildPrompt(message, [], reactions?.text, this.promptOptions(threadId, session)), uuid)) {
         session.accepting = false;
         return;
       }
@@ -750,7 +751,8 @@ export class Runner {
     if (!accounts.length) return this.failNoAccount(thread, 'Every Claude account this bot may use is cooling down or unavailable. See state/accounts.json.');
 
     const cwd = realPath(this.config.dataDir);
-    const deadline = Date.now() + this.config.runTimeoutMs;
+    const startedAt = Date.now();
+    const deadline = startedAt + this.config.runTimeoutMs;
     const held = this.store.takeHeld(threadId);
     if (held.length) this.emitThread(threadId);
     const parent = reportTarget(this.store, thread) ?? (isChildThread(thread) ? { id: thread.parentThreadId, bot: parentBotOf(thread, bots, this.leadBot()), gone: true } : null);
@@ -823,7 +825,7 @@ export class Runner {
       const session = live
         ? {
             bgTasks: 0, bgAgents: 0, bgAgentNames: [], agentKill: false, bgWait: null, bgIdle: false, bgHeld: null, bgIdleTimer: null, accepting: true, ended: false, deferring: false, crashed: null, rotate: null, last: null, watchdog: false, idleTimer: null,
-            pendingResult: null, pendingEntries: [], heldReplies: [], carded: new Map(), turn: [], cost: 0, turnStarted: Date.now(), deadline,
+            pendingResult: null, pendingEntries: [], heldReplies: [], carded: new Map(), turn: [], cost: 0, turnStarted: Date.now(), startedAt, deadline,
             sourceClass: sourceClass(batch[0]),
             queue: batch.map((m) => ({ message: m, uuid: randomUUID(), live: false })),
           }
@@ -842,7 +844,7 @@ export class Runner {
         cwd,
         env,
         oauthToken: tokenFor(account, this.config)?.token, // a setup-token seat (see claude.mjs)
-        prompt: buildPrompt(batch[0], heldNow, reactionsNow?.text, this.promptOptions(threadId)),
+        prompt: buildPrompt(batch[0], heldNow, reactionsNow?.text, this.promptOptions(threadId, { startedAt, deadline })),
         uuid: session?.queue[0].uuid,
         live,
         timeoutMs: Math.max(1000, deadline - Date.now()),
@@ -863,7 +865,7 @@ export class Runner {
         },
       });
       if (reactionsNow) this.markNoteDelivered(threadId, reactionsNow);
-      for (const entry of session?.queue.slice(1) ?? []) run.handle.write(buildPrompt(entry.message, [], '', this.promptOptions(threadId)), entry.uuid);
+      for (const entry of session?.queue.slice(1) ?? []) run.handle.write(buildPrompt(entry.message, [], '', this.promptOptions(threadId, { startedAt, deadline })), entry.uuid);
       if (session) this.deliverLive(threadId); // anything that queued up before this process was ready goes in now
       if (run.stopped) run.handle.kill();
       const res = await run.handle.done;
@@ -2043,7 +2045,7 @@ function videosNote(videos) {
   return `${base}; the poster${posters.length === 1 ? ' is' : 's are'} ${posters.join(', ')}.`;
 }
 
-export function buildPrompt(message, held = [], reactions = '', { owner = DEFAULT_OWNER_NAME, host = osHostname(), artifact = '' } = {}) {
+export function buildPrompt(message, held = [], reactions = '', { owner = DEFAULT_OWNER_NAME, host = osHostname(), artifact = '', clock = '' } = {}) {
   const files = message.meta.attachments ?? [];
   const voice = files.filter((f) => f.voice);
   const blocks = new Map(files.filter(isWindowText).map((f) => [f, windowTextBlock(f, owner)]).filter(([, block]) => block));
@@ -2055,10 +2057,23 @@ export function buildPrompt(message, held = [], reactions = '', { owner = DEFAUL
   if (list) parts.push(`Attachments (saved on ${host}; open them with the Read tool (not videos), images included):\n${list}`);
   parts.push(...blocks.values());
   const text = voice.length || list || blocks.size ? parts.filter(Boolean).join('\n\n') : message.text;
-  const lead = [artifact, reactions].filter(Boolean).map((block) => `${block}\n\n---\n\n`).join('');
+  const lead = [clock, artifact, reactions].filter(Boolean).map((block) => `${block}\n\n---\n\n`).join('');
   if (!held.length) return `${lead}${text}`;
   const reports = held.map((m) => m.text.trim()).join('\n\n---\n\n');
   return `${lead}Reports that arrived since your last run (${held.length}), held for batching:\n\n${reports}\n\n---\n\nThis run's own message:\n\n${text}`;
+}
+
+function spanText(ms, adjective = false) {
+  const minutes = Math.max(1, Math.round(ms / 60_000));
+  const [count, unit] = minutes % 60 === 0 ? [minutes / 60, 'hour'] : [minutes, 'minute'];
+  if (adjective) return `${count}-${unit}`;
+  return `${count} ${unit}${count === 1 ? '' : 's'}`;
+}
+
+export function clockLine({ now = Date.now(), startedAt, deadline, stallMs } = {}, where) {
+  if (!Number.isFinite(startedAt) || !Number.isFinite(deadline)) return '';
+  const stall = Number.isFinite(stallMs) && stallMs > 0 ? ` A run that shows no output or sign of work for ${spanText(stallMs)} is also stopped.` : '';
+  return `Clock: it is ${ownerTime(now, where)}. This run started at ${ownerTime(startedAt, where)} and is stopped at ${ownerTime(deadline, where)} (a ${spanText(deadline - startedAt, true)} limit). Plan to finish and check your work before then; if it won't fit, commit what you have and report.${stall}`;
 }
 
 export function buildPreamble({ botId, bot, bots, thread, parent, message, held = 0, owner = DEFAULT_OWNER_NAME, host = osHostname(), dataDir }) {

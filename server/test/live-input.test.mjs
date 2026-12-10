@@ -37,6 +37,27 @@ const open = (file) => writeFileSync(file, 'open');
 const unreadInDb = (s) => s.pingu.store.db.prepare('SELECT COUNT(*) AS n FROM messages WHERE pending = 4').get().n;
 
 describe('live input', () => {
+  test('the first message and each live message carry the clock: now, the run start and its stop', async () => {
+    await withServer({ config: { tz: 'Asia/Tokyo', city: 'Tokyo', runTimeoutMs: 3 * 3600_000 } }, async (s) => {
+      const gate = gateFile(s);
+      const created = await s.api('POST', '/api/threads', { bot: 'brief', text: `GATE:${gate} SAY:one` });
+      const id = created.body.id;
+      await spawned(s, id);
+      await post(s, id, 'SAY:two');
+      await received(s, 'SAY:two');
+      open(gate);
+      await settled(s, id);
+      const clock = /^Clock: it is (\d\d:\d\d) Tokyo\. This run started at (\d\d:\d\d) Tokyo and is stopped at (\d\d:\d\d) Tokyo \(a 3-hour limit\)\./;
+      const first = starts(s, id)[0].clock;
+      const live = calls(s).find((c) => c.event === 'received' && c.text.includes('SAY:two')).clock;
+      const [, now, started, stop] = first.match(clock);
+      assert.equal(now, started);
+      assert.equal(Number(stop.slice(0, 2)), (Number(started.slice(0, 2)) + 3) % 24);
+      assert.equal(live.match(clock)[2], started, 'a live message keeps the run\'s own start and stop');
+      assert.equal(live.match(clock)[3], stop);
+    });
+  });
+
   test('a message sent during a long turn goes into the same process and gets its own reply', async () => {
     await withServer({}, async (s) => {
       const gate = gateFile(s);

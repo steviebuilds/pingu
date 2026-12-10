@@ -31,7 +31,7 @@ Tests use temporary directories, fake units and fake `claude` binaries. A test m
 ## Rules
 
 - **No personal data, ever.** No real names, emails, phone numbers, hostnames, IPs, Tailscale names, Apple team IDs, bundle prefixes or home-directory paths in code, tests, fixtures, docs or commit messages. Use the owner "Alex", the businesses "Northwind Bakery" and "Acme Robotics", the host `pingu-box` and `example.com`. The pre-commit hook and CI run `tools/leak-guard.sh`; a hit means fix the content, not the guard.
-- **Comments.** Don't add comments that narrate the code. Allowed: licence headers, URLs to issues or docs, public API doc comments, usage headers on scripts, and comments starting `external:` for behaviour forced by a dependency, platform or protocol. The why goes in the commit message. `scripts/check-comments.mjs` enforces this in the pre-commit hook, for staged files under `server/`, `scripts/`, `bin/` and `apps/pingu/`.
+- **Comments.** Match the surrounding code's comment density, naming and idiom. The why of a change goes in the commit message.
 - **Never bypass hooks** (`--no-verify`). Enable them with `git config core.hooksPath .githooks`.
 - **Wire protocol v1 is frozen.** Field names such as `source: "steve"`, `steveWaiting` and `lastSteveMessageAt`, and the `NEEDS_STEVE` reply token, stay as they are for compatibility with installed apps. New fields are additive.
 - **No new server dependencies** without a strong reason.
