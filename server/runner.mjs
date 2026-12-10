@@ -1093,6 +1093,27 @@ export class Runner {
     return 'nothing since the run started';
   }
 
+  usageRecord(thread, result, meta) {
+    try {
+      const u = result.usage ?? {};
+      const models = Object.fromEntries(Object.entries(result.modelUsage ?? {}).map(([model, m]) => [model, {
+        input: m.inputTokens ?? 0, cacheWrite: m.cacheCreationInputTokens ?? 0, cacheRead: m.cacheReadInputTokens ?? 0,
+        output: m.outputTokens ?? 0, costUsd: m.costUSD ?? null,
+      }]));
+      const file = this.config.usageLog ?? join(this.config.stateDir, 'pingu', 'usage-runs.jsonl');
+      mkdirSync(dirname(file), { recursive: true });
+      appendFileSync(file, `${JSON.stringify({
+        at: new Date().toISOString(), threadId: thread?.id ?? null, bot: thread?.bot ?? null,
+        model: meta.model ?? null, effort: thread?.effort ?? null, account: meta.account ?? null,
+        turns: result.num_turns ?? null, durationMs: meta.durationMs ?? null, ended: result.subtype ?? null,
+        input: u.input_tokens ?? 0, cacheWrite: u.cache_creation_input_tokens ?? 0, cacheRead: u.cache_read_input_tokens ?? 0,
+        output: u.output_tokens ?? 0, costUsd: meta.costUsd ?? null, models,
+      })}\n`);
+    } catch (error) {
+      log(`usage log not written: ${error.message}`);
+    }
+  }
+
   watchdogRecord(threadId, entry) {
     try {
       const file = this.config.watchdogLog ?? join(this.config.stateDir, 'pingu', 'watchdog.jsonl');
@@ -1528,6 +1549,7 @@ export class Runner {
     }
     const reply = processReply(raw, this.config);
     const thread = this.store.getThread(threadId);
+    this.usageRecord(thread, result, meta);
     try {
       if (this.config.replyCheck !== false && !thread.readOnly) {
         const left = checkReply(raw, this.replyContext(thread));

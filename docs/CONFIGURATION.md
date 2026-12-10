@@ -79,6 +79,8 @@ Also: `PINGU_MEMINFO`, `PINGU_MEM_RETRY_MS`, `PINGU_LIVE_IDLE_MS`, `PINGU_BG_WAI
 
 **Stall watchdog:** `PINGU_STALL_WATCHDOG`, `PINGU_STALL_MIN` (20), `PINGU_STALL_BG_MIN` (45), `PINGU_WAIT_LOOP_MIN` (30), `PINGU_LIMIT_STALL_MIN`, `PINGU_STALL_CHECK_MS`, `PINGU_TASKS_TMP`, `PINGU_WATCHDOG_LOG`.
 
+**Usage log:** `PINGU_USAGE_LOG` (state/pingu/usage-runs.jsonl): one JSON line per settled turn with model, effort, account and token usage by billing class.
+
 **Context size:** `PINGU_COMPACT_TOKENS` (150000), `PINGU_RESUME_COMPACT_TOKENS` (60000), `PINGU_RESUME_COMPACT_IDLE_MIN` (60).
 
 **Titles:** `PINGU_GENERATE_TITLES`, `PINGU_TITLE_MODEL` (`claude-haiku-5-5`), `PINGU_TITLE_TIMEOUT_MS`.
