@@ -170,7 +170,15 @@ struct BoardWebView {
         let webView = WKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = coordinator
         webView.uiDelegate = coordinator
-        webView.allowsBackForwardNavigationGestures = true
+        webView.allowsBackForwardNavigationGestures = false
+        #if os(iOS)
+        webView.isOpaque = false
+        webView.backgroundColor = .systemBackground
+        webView.scrollView.backgroundColor = .systemBackground
+        webView.scrollView.contentInsetAdjustmentBehavior = .never
+        #else
+        webView.underPageBackgroundColor = NSColor(named: "ChatSurface")
+        #endif
         #if DEBUG
         webView.isInspectable = true
         #endif
@@ -222,6 +230,7 @@ struct BoardPane: View {
             if model.url != nil {
                 BoardWebView(model: model)
                     .opacity(model.loadedOnce && !isFailed ? 1 : 0)
+                    .ignoresSafeArea(.container, edges: .bottom)
             }
             switch model.phase {
             case .loading:
@@ -261,6 +270,10 @@ struct BoardPane: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color.chatSurface.ignoresSafeArea())
+        #if os(iOS)
+        .background(BackSwipeGuard())
+        #endif
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Button {
@@ -288,3 +301,65 @@ struct BoardPane: View {
     }
 
 }
+
+#if os(iOS)
+/// Turns off the navigation controller's back swipes while a board is on screen, so a drag on the board pans it
+/// instead of popping the screen (iOS 26 pops from anywhere in the content). Puts them back as they were when the
+/// board leaves the window. The back button is unaffected.
+struct BackSwipeGuard: UIViewRepresentable {
+    func makeUIView(context: Context) -> GuardView { GuardView() }
+    func updateUIView(_ view: GuardView, context: Context) {}
+
+    final class GuardView: UIView {
+        private weak var navigation: UINavigationController?
+        private var saved: (content: Bool, edge: Bool)?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            if window != nil {
+                DispatchQueue.main.async { [weak self] in self?.hold() }
+            } else {
+                release()
+            }
+        }
+
+        private func hold() {
+            guard window != nil, saved == nil, let navigation = enclosingNavigation() else { return }
+            self.navigation = navigation
+            saved = (navigation.interactiveContentPopGestureRecognizer?.isEnabled ?? true,
+                     navigation.interactivePopGestureRecognizer?.isEnabled ?? true)
+            navigation.interactiveContentPopGestureRecognizer?.isEnabled = false
+            navigation.interactivePopGestureRecognizer?.isEnabled = false
+            #if DEBUG
+            DebugLog.note("board.backswipe", ["held": true, "stack": navigation.viewControllers.count])
+            #endif
+        }
+
+        private func release() {
+            guard let saved, let navigation else { return }
+            navigation.interactiveContentPopGestureRecognizer?.isEnabled = saved.content
+            navigation.interactivePopGestureRecognizer?.isEnabled = saved.edge
+            self.saved = nil
+            #if DEBUG
+            DebugLog.note("board.backswipe", ["held": false, "content": saved.content, "edge": saved.edge])
+            #endif
+        }
+
+        private func enclosingNavigation() -> UINavigationController? {
+            var responder: UIResponder? = self
+            while let current = responder {
+                if let controller = current as? UIViewController, let navigation = controller.navigationController { return navigation }
+                responder = current.next
+            }
+            return nil
+        }
+    }
+}
+#endif
