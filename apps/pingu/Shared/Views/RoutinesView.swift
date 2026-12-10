@@ -61,8 +61,10 @@ struct RoutinesListView: View {
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
                 }
+                .buttonStyle(PlainIconButtonStyle())
                 .help("Refresh routines (⌘R)")
             }
+            .sharedBackgroundVisibility(.hidden)
         }
         #endif
     }
@@ -479,6 +481,10 @@ struct RoutinesPlaceholderView: View {
     @Environment(AppStore.self) private var store
 
     var body: some View {
+        #if os(macOS)
+        QuietEmptyState(title: "Pick a routine", systemImage: "clock.arrow.circlepath")
+        #else
         ContentUnavailableView("Pick a routine", systemImage: "clock.arrow.circlepath", description: Text(store.routinesNote))
+        #endif
     }
 }

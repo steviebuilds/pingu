@@ -74,11 +74,11 @@ struct ArtifactsListView: View {
                     systemImage: "clock.arrow.circlepath",
                     description: Text("Artifacts will appear once the Pingu server is updated.")
                 )
-            } else if let error = artifacts.error {
+            } else if artifacts.error != nil {
                 ContentUnavailableView {
                     Label("Can't load artifacts", systemImage: "wifi.exclamationmark")
                 } description: {
-                    Text(error)
+                    Text("The server's answer couldn't be read. Try again in a moment.")
                 } actions: {
                     Button("Retry") { Task { await artifacts.load() } }
                 }
@@ -144,7 +144,11 @@ struct ArtifactRow: View {
 
 struct ArtifactsPlaceholderView: View {
     var body: some View {
+        #if os(macOS)
+        QuietEmptyState(title: "Pick an artifact", systemImage: "doc.richtext")
+        #else
         ContentUnavailableView("Pick an artifact", systemImage: "doc.richtext")
+        #endif
     }
 }
 

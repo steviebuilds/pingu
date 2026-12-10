@@ -294,12 +294,20 @@ struct ChatView: View {
                         nextQuestion(openCards, items: items, count: count)
                     } label: {
                         Label(count == 1 ? "1 open question" : "\(count) open questions", systemImage: "questionmark.bubble.fill")
+                            #if os(macOS)
+                            .foregroundStyle(Color.brand)
+                            #else
                             .font(.subheadline.weight(.semibold))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
+                            #endif
                     }
+                    #if os(macOS)
+                    .buttonStyle(QuietButtonStyle())
+                    #else
                     .buttonStyle(.glass)
                     .buttonBorderShape(.capsule)
+                    #endif
                     .padding(.top, 8)
                     .padding(.bottom, 4)
                     .transition(.move(edge: .top).combined(with: .opacity))
@@ -334,7 +342,7 @@ struct ChatView: View {
                 ToolbarItem(placement: .automatic) {
                     VStack(alignment: .leading, spacing: 1) {
                         Text(thread?.displayTitle ?? "Thread")
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 14.5, weight: .medium))
                             .lineLimit(1)
                             .truncationMode(.tail)
                         Text(subtitle(thread))
@@ -362,12 +370,19 @@ struct ChatView: View {
                                 #if os(macOS)
                                 Label("Resolve", systemImage: "checkmark.circle")
                                     .labelStyle(.titleAndIcon)
+                                    .foregroundStyle(.secondary)
                                 #else
                                 Label("Resolve", systemImage: "checkmark.circle")
                                 #endif
                             }
+                            #if os(macOS)
+                            .buttonStyle(QuietButtonStyle())
+                            #endif
                             .help("Mark resolved (⇧⌘D)")
                         }
+                        #if os(macOS)
+                        .sharedBackgroundVisibility(.hidden)
+                        #endif
                     }
                     ToolbarItem(placement: .automatic) {
                         Menu {

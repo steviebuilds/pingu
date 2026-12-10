@@ -133,11 +133,10 @@ struct CollapsiblePill<Leading: View, Extra: View>: View {
                     .rotationEffect(.degrees(expanded ? 90 : 0))
             }
             .pillStyle()
-            .padding(.leading, 5)
+            .padding(.leading, 7)
             .padding(.trailing, 10)
-            .padding(.vertical, 5)
-            .background(Color.quietFill, in: Capsule())
-            .contentShape(Capsule())
+            .padding(.vertical, 6)
+            .outlinedCard()
         }
         .buttonStyle(.plain)
         .accessibilityHint(expanded ? "Hides the \(hint)" : "Shows the full \(hint)")
@@ -537,9 +536,8 @@ struct ActivityGroupView: View {
                 }
                 .pillStyle()
                 .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Color.quietFill, in: Capsule())
-                .contentShape(Capsule())
+                .padding(.vertical, 6)
+                .outlinedCard()
             }
             .buttonStyle(.plain)
 
@@ -824,6 +822,15 @@ struct TrailingFraction: Layout {
 }
 
 extension View {
+    func outlinedCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        #if os(macOS)
+        return overlay(shape.strokeBorder(Color.primary.opacity(0.12))).hoverFill(shape)
+        #else
+        return background(Color.quietFill, in: shape).overlay(shape.strokeBorder(Color.hairline)).contentShape(shape)
+        #endif
+    }
+
     func pillStyle() -> some View {
         #if os(macOS)
         font(.system(size: TypeScale.body)).foregroundStyle(.secondary)

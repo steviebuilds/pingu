@@ -48,11 +48,19 @@ struct NewThreadView: View {
             BotAvatar(botID: botID, size: avatarSize)
                 .shadow(color: .black.opacity(0.15), radius: 18, y: 8)
             Text(bot?.name ?? botID)
+                #if os(macOS)
+                .font(.system(size: TypeScale.title, weight: .semibold))
+                #else
                 .font(.largeTitle.weight(.semibold))
+                #endif
                 .multilineTextAlignment(.center)
             if let description = bot?.description, !description.isEmpty {
                 Text(LocalizedStringKey(description))
+                    #if os(macOS)
+                    .font(.system(size: TypeScale.body))
+                    #else
                     .font(.title3)
+                    #endif
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
                     .lineLimit(4)
