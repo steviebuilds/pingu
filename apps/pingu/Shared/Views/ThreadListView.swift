@@ -141,7 +141,6 @@ struct ThreadListView: View {
             await store.refreshAll()
         }
         #if os(macOS)
-        .background(PlainListSelection())
         .focused($listFocused)
         // Return opens the thread for typing, as ⌘L does; Esc clears a search.
         .onKeyPress(.return) {
@@ -361,7 +360,7 @@ private struct ThreadListRow: View {
             .onHover { hovering = $0 }
             .listRowBackground(
                 RoundedRectangle(cornerRadius: Radius.row, style: .continuous)
-                    .fill(selected ? Color.rowSelection : hovering ? Color.rowHover : Color.clear)
+                    .fill(hovering && !selected ? Color.rowHover : Color.clear)
                     .padding(.horizontal, 10)
                     .padding(.vertical, 1)
             )

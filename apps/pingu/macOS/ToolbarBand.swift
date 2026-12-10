@@ -51,35 +51,3 @@ struct WindowSurface: NSViewRepresentable {
         }
     }
 }
-
-struct PlainListSelection: NSViewRepresentable {
-    func makeNSView(context: Context) -> Probe { Probe() }
-    func updateNSView(_ view: Probe, context: Context) { view.apply() }
-
-    final class Probe: NSView {
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            DispatchQueue.main.async { [weak self] in self?.apply() }
-        }
-
-        func apply() {
-            var ancestor = superview
-            for _ in 0..<6 {
-                guard let current = ancestor else { return }
-                if let table = Self.table(in: current) {
-                    if table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
-                    return
-                }
-                ancestor = current.superview
-            }
-        }
-
-        private static func table(in view: NSView) -> NSTableView? {
-            if let table = view as? NSTableView { return table }
-            for subview in view.subviews {
-                if let table = table(in: subview) { return table }
-            }
-            return nil
-        }
-    }
-}
