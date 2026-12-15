@@ -115,4 +115,4 @@ exit 0
 
 ## The host watch
 
-`scripts/host-watch.sh` runs every 15 minutes as its own routine. It checks free memory, memory pressure, swap and disk, restarts a bloated qmd, notices a heartbeat that has stopped, and starts a lead-bot thread only for what it can't fix. Thresholds are in [CONFIGURATION.md](CONFIGURATION.md); what to do when it fires is in [OPERATIONS.md](OPERATIONS.md).
+`scripts/host-watch.sh` runs every 15 minutes as its own routine. It checks free memory, memory pressure, swap and disk, restarts a bloated qmd, notices a heartbeat that has stopped, and starts a lead-bot thread only for what it can't fix. With `WATCH_REMOTES` set it also reads other machines over ssh, report-only. Thresholds are in [CONFIGURATION.md](CONFIGURATION.md); what to do when it fires is in [OPERATIONS.md](OPERATIONS.md).

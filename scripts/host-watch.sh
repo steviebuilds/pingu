@@ -17,12 +17,16 @@
 # bot urgently every hour until the heartbeat completes again.
 # Runs host-cleanup.sh once a day, and hourly while disk free is below CLEANUP_BELOW_GB or a tmpfs /tmp
 # holds more than TMP_CLEANUP_ABOVE_MB (that /tmp is RAM: 5 GB of scratch there got the boards OOM-killed, 10 Dec 2026).
+# WATCH_REMOTES ("Name=ssh-target ...") also reads each listed machine over ssh every run, report-only: low memory,
+# sustained pressure, swap and disk raise the same escalation, named by machine; the same problems repeat at most
+# every REMOTE_REPEAT_MIN minutes; an unreachable machine alerts once per outage, after two failed checks.
 # Logs one line per action to state/host-watch/log (bounded). Prints nothing when all is well.
 # Usage: host-watch.sh [--dry-run]
 #   --dry-run prints the status and what it would do; restarts nothing, writes nothing, sends nothing.
 # Overridable (env): QMD_IDLE_MAX_MB QMD_HARD_MAX_MB QMD_TIGHT_MIN_MB MIN_AVAIL_MB CRIT_AVAIL_MB
 #   PSI_FULL_AVG60 PSI_FULL_AVG300 MIN_DISK_FREE_GB CLEANUP_BELOW_GB TMP_CLEANUP_ABOVE_MB MAX_SWAP_PCT STUCK_RUNS QMD_BUSY_PCT
 #   QMD_COOLDOWN_MIN HOST_WATCH_STATE HEARTBEAT_PENDING PINGU_SEND QMD_UNIT HEARTBEAT_PULSE HEARTBEAT_STALE_MIN
+#   WATCH_REMOTES REMOTE_MIN_DISK_FREE_GB REMOTE_REPEAT_MIN
 set -uo pipefail
 
 . "$(dirname "$(readlink -f "$0")")/lib/paths.sh"
@@ -57,6 +61,9 @@ STUCK_RUNS="${STUCK_RUNS:-4}"                 # 4 x 15 min = an hour of continuo
 QMD_BUSY_PCT="${QMD_BUSY_PCT:-50}"            # CPU % of one core over a 3 s sample
 QMD_COOLDOWN_MIN="${QMD_COOLDOWN_MIN:-30}"
 ESCALATE_EVERY_MIN=60
+WATCH_REMOTES="${WATCH_REMOTES:-}"
+REMOTE_MIN_DISK_FREE_GB="${REMOTE_MIN_DISK_FREE_GB:-$MIN_DISK_FREE_GB}"
+REMOTE_REPEAT_MIN="${REMOTE_REPEAT_MIN:-360}"
 
 DRY=0; [ "${1:-}" = "--dry-run" ] && DRY=1
 if [ "$DRY" = 0 ]; then
@@ -221,35 +228,112 @@ put psi-runs "$psi_runs"
 
 # Low memory that qmd isn't causing: escalate at once if critical, else after two checks in a row.
 if [ "$low_runs" -ge 2 ] || { [ "$critical" = 1 ] && [ "$restarted" = 0 ]; }; then
-  problems+=("only ${avail_mb} MB available (host ${host_avail_mb} MB of ${total_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB; qmd is at ${qmd_mb} MB)")
+  problems+=("${HOST_NAME}: only ${avail_mb} MB available (host ${host_avail_mb} MB of ${total_mb} MB, pingu-server cgroup headroom ${cg_headroom_mb:-no limit} MB; qmd is at ${qmd_mb} MB)")
 fi
 # Sustained pressure across two checks, unless this run just restarted qmd to relieve it.
-[ "$psi_runs" -ge 2 ] && [ "$restarted" = 0 ] && problems+=("memory pressure sustained: full avg300=${psi300}% for ${psi_runs} checks")
-[ "${disk_free_gb:-999}" -lt "$MIN_DISK_FREE_GB" ] && problems+=("disk nearly full: ${disk_free_gb} GB free on /")
-[ "$swap_total_mb" -gt 0 ] && [ "$swap_pct" -ge "$MAX_SWAP_PCT" ] && problems+=("swap ${swap_pct}% used")
+[ "$psi_runs" -ge 2 ] && [ "$restarted" = 0 ] && problems+=("${HOST_NAME}: memory pressure sustained: full avg300=${psi300}% for ${psi_runs} checks")
+[ "${disk_free_gb:-999}" -lt "$MIN_DISK_FREE_GB" ] && problems+=("${HOST_NAME}: disk nearly full: ${disk_free_gb} GB free on /")
+[ "$swap_total_mb" -gt 0 ] && [ "$swap_pct" -ge "$MAX_SWAP_PCT" ] && problems+=("${HOST_NAME}: swap ${swap_pct}% used")
+alert_hosts=(); [ ${#problems[@]} -gt 0 ] && alert_hosts+=("$HOST_NAME")
+note_local="host-watch can only restart the search service on ${HOST_NAME} and that isn't enough. Top by RSS on ${HOST_NAME}: $(echo "$top" | paste -sd ';' - | sed 's/;/; /g')."
+note_remote=""
+urgent=0; { [ "$critical" = 1 ] || [ "$psi60" -ge 40 ] || [ "${disk_free_gb:-999}" -lt 3 ]; } && urgent=1
+
+# --- Remote machines (report-only) --------------------------------------------
+# One short ssh per machine; the probe prints "mem", "psi", "disk" and "top" lines. Nothing is changed there.
+remote_probe() {
+  timeout 15 ssh -o BatchMode=yes -o ConnectTimeout=5 "$1" bash -s 2>&1 <<'PROBE'
+awk '/^MemTotal/ {t=$2} /^MemAvailable/ {a=$2} /^SwapTotal/ {st=$2} /^SwapFree/ {sf=$2} END {printf "mem %d %d %d %d\n", a/1024, t/1024, st/1024, sf/1024}' /proc/meminfo
+awk '/^full/ { split($3, a, "="); split($4, b, "="); printf "psi %d %d\n", a[2], b[2] }' /proc/pressure/memory 2>/dev/null || echo "psi 0 0"
+df -BG --output=avail / | awk 'NR==2 { gsub("G", ""); print "disk", $1 }'
+ps -eo pid=,rss=,args= --sort=-rss | head -5 | awk '{ pid=$1; rss=$2; $1=""; $2=""; sub(/^ +/, ""); printf "top %d MB %.70s (pid %s)\n", rss/1024, $0, pid }'
+PROBE
+}
+for entry in $WATCH_REMOTES; do
+  rname="${entry%%=*}"; rtarget="${entry#*=}"; rkey="remote-$(printf '%s' "$rname" | tr -c 'A-Za-z0-9_-' '_')"
+  out=$(remote_probe "$rtarget")
+  read -r _ r_avail r_total r_swt r_swf < <(grep -m1 '^mem ' <<< "$out")
+  fail_runs=$(get "$rkey-fail-runs" 0)
+  if ! [[ "${r_avail:-}" =~ ^[0-9]+$ ]]; then
+    fail_runs=$((fail_runs + 1)); put "$rkey-fail-runs" "$fail_runs"
+    err=$(tail -1 <<< "$out" | cut -c1-120)
+    [ "$DRY" = 1 ] && echo "${rname}: unreachable over ssh ($rtarget): ${err:-no output} (failed checks: ${fail_runs})"
+    if [ "$fail_runs" -ge 2 ] && [ "$(get "$rkey-down" 0)" = 0 ]; then
+      problems+=("${rname}: unreachable over ssh ($rtarget) for ${fail_runs} checks: ${err:-no output}")
+      alert_hosts+=("$rname"); put "$rkey-down" "$now"
+      log "${rname} unreachable over ssh for ${fail_runs} checks"
+    fi
+    continue
+  fi
+  put "$rkey-fail-runs" 0
+  if [ "$(get "$rkey-down" 0)" != 0 ]; then
+    if [ "$DRY" = 1 ]; then echo "would note that ${rname} is reachable again"
+    else
+      put "$rkey-down" 0
+      mkdir -p "$(dirname "$HEARTBEAT_PENDING")"
+      printf '## %s\n- Fixed: %s is reachable over ssh again.\n\n' "$(stamp)" "$rname" >> "$HEARTBEAT_PENDING"
+      log "${rname} reachable again"
+    fi
+  fi
+  read -r _ r_psi60 r_psi300 < <(grep -m1 '^psi ' <<< "$out")
+  r_disk=$(grep -m1 '^disk ' <<< "$out" | awk '{ print $2 }')
+  r_top=$(grep '^top ' <<< "$out" | cut -c5-)
+  r_swap_pct=0; [ "${r_swt:-0}" -gt 0 ] && r_swap_pct=$(( (r_swt - r_swf) * 100 / r_swt ))
+  if [ "$DRY" = 1 ]; then
+    echo "${rname}: ${r_avail}/${r_total} MB available, pressure full avg60=${r_psi60}% avg300=${r_psi300}%, swap ${r_swap_pct}% of ${r_swt} MB, disk ${r_disk} GB free (report-only; alarm below ${REMOTE_MIN_DISK_FREE_GB} GB)"
+    echo "top by RSS on ${rname}:"; echo "$r_top" | sed 's/^/  /'
+  fi
+  r_low=$(get "$rkey-low-runs" 0); r_psi_runs=$(get "$rkey-psi-runs" 0)
+  if [ "$r_avail" -lt "$MIN_AVAIL_MB" ]; then r_low=$((r_low + 1)); else r_low=0; fi
+  if [ "${r_psi300:-0}" -ge "$PSI_FULL_AVG300" ]; then r_psi_runs=$((r_psi_runs + 1)); else r_psi_runs=0; fi
+  put "$rkey-low-runs" "$r_low"; put "$rkey-psi-runs" "$r_psi_runs"
+  r_problems=(); r_kinds=""
+  if [ "$r_low" -ge 2 ] || [ "$r_avail" -lt "$CRIT_AVAIL_MB" ]; then
+    r_problems+=("${rname}: only ${r_avail} MB available of ${r_total} MB"); r_kinds+="mem "
+  fi
+  [ "$r_psi_runs" -ge 2 ] && { r_problems+=("${rname}: memory pressure sustained: full avg300=${r_psi300}% for ${r_psi_runs} checks"); r_kinds+="psi "; }
+  [ "${r_disk:-999}" -lt "$REMOTE_MIN_DISK_FREE_GB" ] && { r_problems+=("${rname}: disk nearly full: ${r_disk} GB free on /"); r_kinds+="disk "; }
+  [ "${r_swt:-0}" -gt 0 ] && [ "$r_swap_pct" -ge "$MAX_SWAP_PCT" ] && { r_problems+=("${rname}: swap ${r_swap_pct}% used"); r_kinds+="swap "; }
+  # The same kinds of problem on a report-only machine repeat at most every REMOTE_REPEAT_MIN minutes.
+  if [ -n "$r_kinds" ] && { [ "$(get "$rkey-kinds")" != "$r_kinds" ] || [ $(( now - $(get "$rkey-sent" 0) )) -ge $(( REMOTE_REPEAT_MIN * 60 )) ]; }; then
+    problems+=("${r_problems[@]}"); alert_hosts+=("$rname")
+    put "$rkey-kinds" "$r_kinds"; put "$rkey-sent" "$now"
+    note_remote+=" ${rname} is report-only (ssh ${rtarget}); host-watch changed nothing there. Top by RSS on ${rname}: $(echo "$r_top" | paste -sd ';' - | sed 's/;/; /g')."
+    { [ "$r_avail" -lt "$CRIT_AVAIL_MB" ] || [ "${r_psi60:-0}" -ge 40 ] || [ "${r_disk:-999}" -lt 3 ]; } && urgent=1
+  elif [ -z "$r_kinds" ]; then
+    put "$rkey-kinds" ""
+  fi
+done
 
 if [ ${#problems[@]} -eq 0 ]; then
   [ "$DRY" = 1 ] && [ "$restarted" = 0 ] && echo "all well: nothing to do"
   exit 0
 fi
 
+case ${#alert_hosts[@]} in
+  1) hosts_label="${alert_hosts[0]}" ;;
+  *) hosts_label="$(printf '%s, ' "${alert_hosts[@]:0:${#alert_hosts[@]}-1}")"; hosts_label="${hosts_label%, } and ${alert_hosts[-1]}" ;;
+esac
+title="$hosts_label resources"
 summary=$(printf '%s; ' "${problems[@]}"); summary=${summary%; }
-note="${HOST_NAME} resources ($(stamp)): ${summary}. host-watch can only restart the search service and that isn't enough. Top by RSS: $(echo "$top" | paste -sd ';' - | sed 's/;/; /g'). Follow $PINGU_ENGINE/docs/OPERATIONS.md."
+[ "${alert_hosts[0]}" = "$HOST_NAME" ] || note_local=""
+note="${title} ($(stamp)): ${summary}. ${note_local}${note_remote} Follow $PINGU_ENGINE/docs/OPERATIONS.md."
+note="${note//.  /. }"
 last_esc=$(get last-escalation 0)
-urgent=0; { [ "$critical" = 1 ] || [ "$psi60" -ge 40 ] || [ "${disk_free_gb:-999}" -lt 3 ]; } && urgent=1
 can_thread=1
 [ $(( now - last_esc )) -lt $(( ESCALATE_EVERY_MIN * 60 )) ] && can_thread=0
 [ -e "$AWAY_FILE" ] && [ "$urgent" = 0 ] && can_thread=0
 
 if [ "$DRY" = 1 ]; then
   echo "problem: $summary"
-  if [ "$can_thread" = 1 ]; then echo "would start a lead-bot thread \"${HOST_NAME} resources\" (urgent=$urgent)"
+  echo "note: $note"
+  if [ "$can_thread" = 1 ]; then echo "would start a lead-bot thread \"${title}\" (urgent=$urgent)"
   else echo "would append to $HEARTBEAT_PENDING (thread rate-limited or ${OWNER_NAME} away)"; fi
   exit 0
 fi
 
-if [ "$can_thread" = 1 ] && printf '%s\n\nhost-watch (model-free, every 15 min) found a resource problem it is not allowed to fix itself (urgent=%s). Work through %s, recheck after 2 minutes, and append what you did to the daily log under memory/daily/ in the data dir. Never kill pingu-server, tailscaled, sshd or claude processes of running threads. If nothing needs %s, reply exactly NO_REPLY.%s' "$note" "$urgent" "$PINGU_ENGINE/docs/OPERATIONS.md" "$OWNER_NAME" "$(routine_escalate "$LEAD_BOT" schedule "$HOST_NAME resources")" \
-    | "$PINGU_SEND" "$LEAD_BOT" --title "$HOST_NAME resources" --source schedule "${ROUTINE_FLAGS[@]}" > "$STATE/.thread" 2>>"$STATE/log"; then
+if [ "$can_thread" = 1 ] && printf '%s\n\nhost-watch (model-free, every 15 min) found a resource problem it is not allowed to fix itself (urgent=%s). Work through %s, recheck after 2 minutes, and append what you did to the daily log under memory/daily/ in the data dir. Never kill pingu-server, tailscaled, sshd or claude processes of running threads. If nothing needs %s, reply exactly NO_REPLY.%s' "$note" "$urgent" "$PINGU_ENGINE/docs/OPERATIONS.md" "$OWNER_NAME" "$(routine_escalate "$LEAD_BOT" schedule "$title")" \
+    | "$PINGU_SEND" "$LEAD_BOT" --title "$title" --source schedule "${ROUTINE_FLAGS[@]}" > "$STATE/.thread" 2>>"$STATE/log"; then
   put last-escalation "$now"
   "$PINGU_ENGINE/scripts/record-routine.sh" host-watch "$(cat "$STATE/.thread")" 2>/dev/null || true
   log "escalated to the lead bot (thread $(cat "$STATE/.thread")): $summary"

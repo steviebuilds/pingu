@@ -112,6 +112,8 @@ Also: `PINGU_MEMINFO`, `PINGU_MEM_RETRY_MS`, `PINGU_LIVE_IDLE_MS`, `PINGU_BG_WAI
 | `HEARTBEAT_STALE_MIN` | `120` | The host watch raises an alarm when the heartbeat hasn't run for this long. |
 | `MIN_AVAIL_MB`, `CRIT_AVAIL_MB` | 2048, 1024 | Free memory that wakes the lead bot, and the urgent level. |
 | `MIN_DISK_FREE_GB`, `MAX_SWAP_PCT` | 15, 80 | Free disk on `/` and swap use that raise an alarm. |
+| `WATCH_REMOTES` | | Other machines the host watch reads over ssh each run, report-only, as `Name=ssh-target` pairs separated by spaces (`Anton=anton`). Same thresholds; alerts name the machine. |
+| `REMOTE_MIN_DISK_FREE_GB`, `REMOTE_REPEAT_MIN` | `MIN_DISK_FREE_GB`, 360 | Free disk on a remote's `/` that raises an alarm, and how often the same kinds of remote problem repeat. An unreachable remote alerts once per outage. |
 | `CLEANUP_BELOW_GB` | `25` | `host-cleanup.sh` runs once a day, and hourly while free disk is below this. |
 | `USAGE_CMD` | `scripts/usage.mjs` | The command that writes the heartbeat's daily usage line. |
 | `QMD_IDLE_MAX_MB`, `QMD_HARD_MAX_MB` | 1500, 3600 | When the host watch restarts a bloated qmd. |
