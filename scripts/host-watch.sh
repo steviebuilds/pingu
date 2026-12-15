@@ -237,7 +237,7 @@ fi
 alert_hosts=(); [ ${#problems[@]} -gt 0 ] && alert_hosts+=("$HOST_NAME")
 note_local="host-watch can only restart the search service on ${HOST_NAME} and that isn't enough. Top by RSS on ${HOST_NAME}: $(echo "$top" | paste -sd ';' - | sed 's/;/; /g')."
 note_remote=""
-urgent=0; { [ "$critical" = 1 ] || [ "$psi60" -ge 40 ] || [ "${disk_free_gb:-999}" -lt 3 ]; } && urgent=1
+urgent=0; [ ${#problems[@]} -gt 0 ] && { [ "$critical" = 1 ] || [ "$psi60" -ge 40 ] || [ "${disk_free_gb:-999}" -lt 3 ]; } && urgent=1
 
 # --- Remote machines (report-only) --------------------------------------------
 # One short ssh per machine; the probe prints "mem", "psi", "disk" and "top" lines. Nothing is changed there.
@@ -294,14 +294,17 @@ for entry in $WATCH_REMOTES; do
   [ "$r_psi_runs" -ge 2 ] && { r_problems+=("${rname}: memory pressure sustained: full avg300=${r_psi300}% for ${r_psi_runs} checks"); r_kinds+="psi "; }
   [ "${r_disk:-999}" -lt "$REMOTE_MIN_DISK_FREE_GB" ] && { r_problems+=("${rname}: disk nearly full: ${r_disk} GB free on /"); r_kinds+="disk "; }
   [ "${r_swt:-0}" -gt 0 ] && [ "$r_swap_pct" -ge "$MAX_SWAP_PCT" ] && { r_problems+=("${rname}: swap ${r_swap_pct}% used"); r_kinds+="swap "; }
-  # The same kinds of problem on a report-only machine repeat at most every REMOTE_REPEAT_MIN minutes.
-  if [ -n "$r_kinds" ] && { [ "$(get "$rkey-kinds")" != "$r_kinds" ] || [ $(( now - $(get "$rkey-sent" 0) )) -ge $(( REMOTE_REPEAT_MIN * 60 )) ]; }; then
+  r_crit=0; { [ "$r_avail" -lt "$CRIT_AVAIL_MB" ] || [ "${r_psi60:-0}" -ge 40 ] || [ "${r_disk:-999}" -lt 3 ]; } && { r_crit=1; r_kinds+="crit "; }
+  # On a report-only machine a kind of problem already alerted (crit counts as its own kind) repeats at most every
+  # REMOTE_REPEAT_MIN minutes, even if it clears and comes back in between; a new kind alerts at once.
+  sent_kinds=""; [ $(( now - $(get "$rkey-sent" 0) )) -lt $(( REMOTE_REPEAT_MIN * 60 )) ] && sent_kinds=$(get "$rkey-kinds")
+  new_kind=0; for k in $r_kinds; do [[ " $sent_kinds " == *" $k "* ]] || new_kind=1; done
+  if [ "$new_kind" = 1 ]; then
     problems+=("${r_problems[@]}"); alert_hosts+=("$rname")
-    put "$rkey-kinds" "$r_kinds"; put "$rkey-sent" "$now"
+    [ -n "$sent_kinds" ] || put "$rkey-sent" "$now"
+    put "$rkey-kinds" "$sent_kinds $r_kinds"
     note_remote+=" ${rname} is report-only (ssh ${rtarget}); host-watch changed nothing there. Top by RSS on ${rname}: $(echo "$r_top" | paste -sd ';' - | sed 's/;/; /g')."
-    { [ "$r_avail" -lt "$CRIT_AVAIL_MB" ] || [ "${r_psi60:-0}" -ge 40 ] || [ "${r_disk:-999}" -lt 3 ]; } && urgent=1
-  elif [ -z "$r_kinds" ]; then
-    put "$rkey-kinds" ""
+    [ "$r_crit" = 1 ] && urgent=1
   fi
 done
 
